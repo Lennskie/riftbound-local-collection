@@ -1,4 +1,4 @@
-import React,{useCallback,useEffect,useMemo,useState} from 'react';
+import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import CardScanner from './scanner/CardScanner.jsx';
 import {NavLink,navigate,ROUTES} from './router.js';
 
@@ -41,6 +41,8 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const [notice,setNotice]=useState('');
+  const reservedCardsRef=useRef(null);
+  const previousReservedCount=useRef(0);
 
   const load=useCallback(async(showLoading=true)=>{
     if(showLoading)setLoading(true);
@@ -68,6 +70,8 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
   const legends=useMemo(()=>[...new Map(collection
     .filter(card=>String(card.type_line||'').toLowerCase().includes('legend'))
     .map(card=>[card.definition_key,{...card,domains:Array.isArray(card.domains)?card.domains:[]}])).values()], [collection]);
+  const activeLegendKeys=useMemo(()=>new Set(decks.map(deck=>deck.legend_key)),[decks]);
+  const availableLegends=legends.filter(card=>!activeLegendKeys.has(card.definition_key));
   const currentDeck=deckDetails||decks.find(deck=>deck.deck_id===deckId)||null;
   useEffect(()=>{
     if(currentDeck)setNameDraft(currentDeck.name);
@@ -81,6 +85,11 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
   const isReservable=card=>!String(card.type_line||'').toLowerCase().includes('legend');
   const available=card=>Math.max(0,Number(card.current_quantity)-Number(card.reserved_quantity||0));
   const activeCards=currentDeck?.cards||[];
+  useEffect(()=>{
+    const list=reservedCardsRef.current;
+    if(activeCards.length>previousReservedCount.current&&list)list.scrollTop=list.scrollHeight;
+    previousReservedCount.current=activeCards.length;
+  },[activeCards.length]);
   const ownedRows=collection.filter(card=>
     isReservable(card)&&isAllowed(card)&&available(card)>0
   );
@@ -230,12 +239,13 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
           <label className="min-w-52 flex-1 text-sm text-slate-600">Legend
             <select required value={newLegendKey} onChange={event=>setNewLegendKey(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-white px-3 py-2">
               <option value="">Choose a legend</option>
-              {legends.map(card=><option key={card.definition_key} value={card.definition_key}>{card.card_name}{card.domains.length?` — ${card.domains.join(', ')}`:' — domains unavailable'}</option>)}
+              {legends.map(card=><option key={card.definition_key} value={card.definition_key} disabled={activeLegendKeys.has(card.definition_key)}>{card.card_name}{card.domains.length?` — ${card.domains.join(', ')}`:' — domains unavailable'}{activeLegendKeys.has(card.definition_key)?' — already in an active deck':''}</option>)}
             </select>
           </label>
-          <button type="submit" disabled={busy||!legends.length} className="rounded-lg bg-indigo-500 px-4 py-2 disabled:opacity-50">Create deck</button>
+          <button type="submit" disabled={busy||!availableLegends.length} className="rounded-lg bg-indigo-500 px-4 py-2 disabled:opacity-50">Create deck</button>
         </form>
         {!legends.length&&<p className="text-sm font-semibold text-amber-900">No owned legend was found in the collection.</p>}
+        {legends.length>0&&!availableLegends.length&&<p className="text-sm font-semibold text-amber-900">All owned legends are already assigned to active decks. Restore a deck before using its legend again.</p>}
       </section>
       </>}
 
@@ -279,8 +289,8 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
             <div><h2 className="font-semibold">Reserved cards</h2><p className="mt-1 text-sm text-slate-500">When changing this deck, mark removed cards returned before taking replacements.</p></div>
             <span className="text-sm text-slate-500">{activeCards.length} cards reserved</span>
           </div>
-          {!activeCards.length?<p className="text-sm text-slate-500">No cards reserved in this deck yet.</p>:<div className="space-y-2">
-            {activeCards.map(item=><article key={item.item_id} className="flex items-center gap-3 border border-slate-700 p-2">
+          <div ref={reservedCardsRef} className="h-48 space-y-2 overflow-y-auto">
+            {!activeCards.length?<p className="text-sm text-slate-500">No cards reserved in this deck yet.</p>:activeCards.map(item=><article key={item.item_id} className="flex items-center gap-3 border border-slate-700 p-2">
               {item.image_url&&<img src={item.image_url} alt="" className="h-14 w-10 object-cover"/>}
               <div className="min-w-0 flex-1">
                 <div className="font-medium">{item.card_name}</div>
@@ -288,7 +298,7 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
               </div>
               <button type="button" disabled={busy} onClick={()=>returnCard(item)} className="rounded-lg border border-emerald-800 px-3 py-2 text-sm text-emerald-900">Mark returned</button>
             </article>)}
-          </div>}
+          </div>
         </section>
 
         <section className="glass space-y-4 rounded-xl p-4">

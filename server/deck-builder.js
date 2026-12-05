@@ -62,8 +62,14 @@ export function createDeckBuilderDeck(db,{name,legend_key}){
     WHERE definition_key=? AND LOWER(type_line) LIKE '%legend%'`).get(legendKey);
   if(!legend)throw new Error('A valid legend is required');
   const deckId=randomUUID();
-  db.prepare('INSERT INTO deck_builder_decks(deck_id,name,legend_key) VALUES(?,?,?)')
-    .run(deckId,normalizedName,legendKey);
+  const create=db.transaction(()=>{
+    const existing=db.prepare(`SELECT 1 FROM deck_builder_decks
+      WHERE legend_key=? AND status='active'`).get(legendKey);
+    if(existing)throw new Error('This legend is already assigned to an active deck');
+    db.prepare('INSERT INTO deck_builder_decks(deck_id,name,legend_key) VALUES(?,?,?)')
+      .run(deckId,normalizedName,legendKey);
+  });
+  create();
   return deckId;
 }
 

@@ -61,6 +61,7 @@ test('active decks share reservations and restore releases them without moving i
   try{
     const insertDefinition=db.prepare('INSERT INTO card_definitions(definition_key,card_name,type_line,domains) VALUES(?,?,?,?)');
     insertDefinition.run('test legend','Test Legend','Legend',JSON.stringify(['Order']));
+    insertDefinition.run('other legend','Other Legend','Legend',JSON.stringify(['Order']));
     insertDefinition.run('test unit','Test Unit','Unit',JSON.stringify(['Order']));
     const insertPrinting=db.prepare('INSERT INTO card_printings(printing_id,definition_key,card_name,set_code,collector_num,synced_at) VALUES(?,?,?,?,?,?)');
     insertPrinting.run('legend-printing','test legend','Test Legend','TST',1,'test');
@@ -71,7 +72,9 @@ test('active decks share reservations and restore releases them without moving i
     insertInventory.run('box-a','unit-printing','normal','main',2);
 
     const first=createDeckBuilderDeck(db,{name:'First deck',legend_key:'test legend'});
-    const second=createDeckBuilderDeck(db,{name:'Second deck',legend_key:'test legend'});
+    assert.throws(()=>createDeckBuilderDeck(db,{name:'Duplicate legend deck',legend_key:'test legend'}),
+      /already assigned to an active deck/);
+    const second=createDeckBuilderDeck(db,{name:'Second deck',legend_key:'other legend'});
     assert.equal(listDeckBuilderCollection(db).find(card=>card.printing_id==='legend-printing').reserved_quantity,0);
     assert.throws(()=>takeDeckBuilderCard(db,first,{
       container_id:'box-a',printing_id:'legend-printing',finish:'normal',zone:'main',quantity:1
@@ -93,6 +96,7 @@ test('active decks share reservations and restore releases them without moving i
 
     restoreDeckBuilderDeck(db,first);
     assert.equal(listDeckBuilderCollection(db).find(card=>card.printing_id==='unit-printing').reserved_quantity,1);
+    assert.doesNotThrow(()=>createDeckBuilderDeck(db,{name:'Replacement deck',legend_key:'test legend'}));
     restoreDeckBuilderDeck(db,second);
     assert.equal(listDeckBuilderCollection(db).find(card=>card.printing_id==='unit-printing').reserved_quantity,0);
     setInventoryQuantity(db,'box-a',{...source,quantity:1});
