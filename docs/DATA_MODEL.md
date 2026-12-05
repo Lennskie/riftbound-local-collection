@@ -3,12 +3,14 @@
 
 ## Tables
 
-- `card_definitions`: normalized card identity and type line.
+- `card_definitions`: normalized card identity, type line, and catalog-provided domains.
 - `card_printings`: catalog records, set/collector information, variant flags, and remote image URL.
 - `containers`: physical premade decks, custom decks, and bulk boxes.
 - `inventory`: quantity by container + printing + finish + `main`/`sideboard` zone. Existing inventory is migrated to `main`.
 - `premade_blueprints`: locked expected definition quantities for premade and custom decks.
 - `catalog_meta`: sync timestamps, counts, and errors, plus `scanner_version` and `scanner_hash` for the phone scanner snapshot.
+
+The Deck Builder uses each legend's catalog domain list to filter owned cards. Catalog synchronization stores domains from the provider feed; existing databases gain the field automatically and populate it on the next sync.
 
 ## Scanner catalogue metadata
 

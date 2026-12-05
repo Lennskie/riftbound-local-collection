@@ -10,8 +10,8 @@ import {zoneForCard} from './scanner/zone.js';
 const secureContextWarning='Camera scanning and PWA installation require a secure browser context. Because this app intentionally supports plain HTTP on a home LAN, use your phone’s native camera to scan the sticker QR code or access the app through HTTPS when available.';
 const secureContextDocs='https://github.com/Lennskie/riftbound-local-collection/blob/main/docs/GETTING_STARTED.md#enable-https-for-phone-camera-access';
 
-const tabs=[['dashboard','Dashboard'],['cards','Cards'],['search','Location Search'],['containers','Containers'],['scan','QR Scanner']];
-const routeNames={dashboard:'dashboard',cards:'cards',search:'search',containers:'containers',scan:'scanner'};
+const tabs=[['dashboard','Dashboard'],['cards','Cards'],['search','Location Search'],['containers','Containers'],['deckBuilder','Deck Builder'],['scan','QR Scanner']];
+const routeNames={dashboard:'dashboard',cards:'cards',search:'search',containers:'containers',deckBuilder:'deckBuilder',scan:'scanner'};
 
 const api = async (path, options={}) => {
   const r = await fetch(path, {...options, cache:'no-store', headers:{'Content-Type':'application/json', ...(options.headers||{})}});
@@ -37,7 +37,7 @@ function App(){
   useEffect(()=>{refresh()},[]);
 
   const navigation=()=>tabs.map(([id,label])=>{
-    const href=ROUTES[id === 'dashboard' ? 'dashboard' : (id === 'scan' ? 'scanner' : id)];
+    const href=ROUTES[id === 'dashboard' ? 'dashboard' : (id === 'scan' ? 'scanner' : (id==='deckBuilder'?'deckBuilder':id))];
     const active=route.name===routeNames[id];
     return <NavLink key={id} href={href} active={active} onClick={()=>setMobileMenuOpen(false)} className={`flex min-h-11 items-center px-3 py-2 text-sm ${active?'bg-indigo-500 text-white':'text-slate-300 hover:bg-slate-800'}`}>{label}</NavLink>;
   });
@@ -47,10 +47,190 @@ function App(){
   return <div className="min-h-screen">
     <header className="sticky top-0 z-20 border-b border-slate-800 bg-slate-950/95 backdrop-blur"><div className="mx-auto max-w-7xl px-4"><div className="flex items-center gap-4 py-4"><div><div className="text-xl font-bold">Riftbound</div><div className="text-xs text-slate-400">Local Collection Manager</div></div><nav aria-label="Main navigation" className="ml-auto hidden flex-wrap gap-1 md:flex">{navigation()}</nav><button type="button" className="ml-auto flex h-11 w-11 flex-col items-center justify-center gap-1.5 border border-slate-700 text-slate-300 md:hidden" aria-label={mobileMenuOpen?'Close navigation menu':'Open navigation menu'} aria-expanded={mobileMenuOpen} aria-controls="mobile-navigation" onClick={()=>setMobileMenuOpen(open=>!open)}><span className="h-px w-6 bg-current"/><span className="h-px w-6 bg-current"/><span className="h-px w-6 bg-current"/></button></div>{mobileMenuOpen&&<nav id="mobile-navigation" aria-label="Mobile navigation" className="grid gap-1 border-t border-slate-800 py-2 md:hidden">{navigation()}</nav>}</div></header>
     {error&&<div className="mx-auto max-w-7xl px-4 pt-4"><div className="rounded-lg border border-red-900 bg-red-950/60 p-3 text-sm text-red-200">{error}</div></div>}
-    <main className="mx-auto max-w-7xl p-4">{route.name==='box'&&<BoxPage key={route.id} id={route.id}/>} {route.name==='dashboard'&&<Dashboard containers={containers} catalog={catalog} refresh={refresh}/>} {route.name==='cards'&&<Cards containers={containers} refresh={refresh}/>} {route.name==='search'&&<LocationSearch/>} {route.name==='containers'&&<Containers containers={containers} refresh={refresh}/>} {route.name==='scanner'&&<Scanner/>}</main>
+    <main className="mx-auto max-w-7xl p-4">{route.name==='box'&&<BoxPage key={route.id} id={route.id}/>} {route.name==='dashboard'&&<Dashboard containers={containers} catalog={catalog} refresh={refresh}/>} {route.name==='cards'&&<Cards containers={containers} refresh={refresh}/>} {route.name==='search'&&<LocationSearch/>} {route.name==='containers'&&<Containers containers={containers} refresh={refresh}/>} {route.name==='deckBuilder'&&<DeckBuilder/>} {route.name==='scanner'&&<Scanner/>}</main>
   </div>
 }
 
+function cardDomains(card){
+  if(Array.isArray(card.domains))return card.domains;
+  if(typeof card.domains==='string'){
+    try{return JSON.parse(card.domains)}catch{return ['(invalid domain metadata)']}
+  }
+  return [];
+}
+
+function DeckBuilder(){
+  const [savedSession]=useState(()=>{
+    try{
+      const saved=window.sessionStorage.getItem('riftbound-deck-builder-session');
+      const restored=saved?JSON.parse(saved):{};
+      return restored&&typeof restored==='object'?restored:{};
+    }catch(error){
+      console.error('Could not restore the temporary deck-builder session:',error);
+      return {};
+    }
+  });
+  const [collection,setCollection]=useState([]);
+  const [legendKey,setLegendKey]=useState(savedSession.legendKey||'');
+  const [query,setQuery]=useState('');
+  const [riftatlasText,setRiftatlasText]=useState('');
+  const [preview,setPreview]=useState(null);
+  const [previewError,setPreviewError]=useState('');
+  const [loading,setLoading]=useState(true);
+  const [error,setError]=useState('');
+  const [sessionError,setSessionError]=useState('');
+  const [taken,setTaken]=useState(Array.isArray(savedSession.taken)?savedSession.taken:[]);
+  const [sourceSelection,setSourceSelection]=useState({});
+  const [takeQuantity,setTakeQuantity]=useState({});
+
+  const load=useCallback(async()=>{
+    setLoading(true);
+    try{
+      const result=await api('/api/deck-builder/collection');
+      setCollection(result.cards||[]);
+      setError('');
+    }catch(e){setError(e.message)}
+    finally{setLoading(false)}
+  },[]);
+  useEffect(()=>{load()},[load]);
+  useEffect(()=>{
+    try{
+      window.sessionStorage.setItem('riftbound-deck-builder-session',JSON.stringify({legendKey,taken}));
+      setSessionError('');
+    }catch(storageError){
+      setSessionError(`Could not save the temporary deck-builder session: ${storageError.message}`);
+    }
+  },[legendKey,taken]);
+
+  const legends=[...new Map(collection.filter(card=>String(card.type_line||'').toLowerCase().includes('legend'))
+    .map(card=>[card.definition_key,{...card,domains:cardDomains(card)}])).values()];
+  const legend=legends.find(card=>card.definition_key===legendKey)||null;
+  const allowedDomains=legend?.domains||[];
+  const isAllowed=card=>{
+    const domains=cardDomains(card);
+    return Boolean(legend&&allowedDomains.length&&(!domains.length||domains.every(domain=>allowedDomains.includes(domain))));
+  };
+  const sourceKey=card=>`${card.container_id}\0${card.printing_id}\0${card.finish}\0${card.zone}`;
+  const available=card=>Number(card.current_quantity)-taken.filter(item=>!item.returned&&item.source_key===sourceKey(card)).length;
+  const addTaken=(card,quantity=1,importId=null)=>{
+    const availableCount=available(card);
+    const count=Math.max(0,Math.min(Number(quantity)||0,availableCount));
+    if(!count)return;
+    const additions=Array.from({length:count},()=>({
+      id:globalThis.crypto?.randomUUID?.()||`${Date.now()}-${Math.random()}`,
+      ...card,
+      source_key:sourceKey(card),
+      import_id:importId,
+      returned:false
+    }));
+    setTaken(current=>[...current,...additions]);
+  };
+  const confirmReturn=id=>setTaken(current=>current.map(item=>item.id===id?{...item,returned:!item.returned}:item));
+  const ownedRows=collection.filter(card=>isAllowed(card)&&available(card)>0&&
+    `${card.card_name} ${card.container_name} ${card.set_code}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const importedRows=preview?.cards||[];
+  const previewImport=async()=>{
+    setPreview(null);setPreviewError('');
+    try{
+      const result=await api('/api/deck-builder/riftatlas/preview',{method:'POST',body:JSON.stringify({text:riftatlasText})});
+      setPreview(result);
+      setSourceSelection({});
+      setTakeQuantity({});
+      const importedLegend=result.cards.find(card=>String(card.type_line||'').toLowerCase().includes('legend'));
+      if(importedLegend&&collection.some(card=>card.definition_key===importedLegend.definition_key)){
+        setLegendKey(importedLegend.definition_key);
+      }
+    }catch(e){setPreviewError(e.message)}
+  };
+  const takeImported=(card,index)=>{
+    const importId=`${card.definition_key}-${card.zone}-${index}`;
+    const alreadyTaken=taken.filter(item=>item.import_id===importId).length;
+    const remaining=Math.max(0,Number(card.quantity)-alreadyTaken);
+    const sources=collection.filter(row=>row.definition_key===card.definition_key&&isAllowed(row)&&available(row)>0);
+    const source=sources.find(row=>sourceKey(row)===sourceSelection[importId])||sources[0];
+    if(!source)return;
+    const quantity=Math.min(remaining,available(source),Math.max(1,Number(takeQuantity[importId])||1));
+    addTaken(source,quantity,importId);
+  };
+  const missingOwned=card=>collection.filter(row=>row.definition_key===card.definition_key&&isAllowed(row))
+    .reduce((sum,row)=>sum+Number(row.current_quantity),0);
+
+  return <section className="space-y-6">
+    <div><h1 className="text-3xl font-bold">Deck Builder</h1><p className="mt-1 text-slate-400">Choose a legend, gather cards from your collection, then use the return checklist to put every copy back where it belongs. This page never changes container inventory.</p></div>
+    {error&&<div role="alert" className="rounded-lg border border-red-900 bg-red-950/60 p-3 text-sm text-red-200">{error}<button onClick={load} className="ml-3 underline">Retry</button></div>}
+    {sessionError&&<div role="alert" className="rounded-lg border border-red-900 bg-red-950/60 p-3 text-sm text-red-200">{sessionError}</div>}
+    {loading?<div className="text-slate-400">Loading your owned cards…</div>:<>
+      <section className="glass space-y-3 rounded-xl p-4">
+        <label className="block text-sm text-slate-400">Legend
+          <select className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white" value={legendKey} onChange={event=>setLegendKey(event.target.value)}>
+            <option value="">Choose a legend you own</option>
+            {legends.map(card=><option key={card.definition_key} value={card.definition_key}>{card.card_name}{card.domains.length?` — ${card.domains.join(', ')}`:' — domains unavailable'}</option>)}
+          </select>
+        </label>
+        {!legends.length&&<p className="text-sm text-amber-200">No owned legend was found in the collection.</p>}
+        {legend&&(!allowedDomains.length
+          ?<p role="status" className="text-sm text-amber-200">The catalog has no domain data for this legend yet. Sync the catalog, then reload this page to apply its deck restrictions.</p>
+          :<p className="text-sm text-slate-300">Allowed domains: {allowedDomains.join(', ')}</p>)}
+        {collection.length>0&&collection.every(card=>!card.domains.length)&&<p className="text-xs text-slate-500">Domain metadata is missing from this local catalog. Use Catalog synchronization on the Dashboard before building a domain-restricted deck.</p>}
+      </section>
+
+      <section className="glass space-y-4 rounded-xl p-4">
+        <div><h2 className="font-semibold">Import a Riftatlas list</h2><p className="mt-1 text-sm text-slate-400">The preview matches names against the local catalog and your owned copies. Cards not in your collection are listed; nothing is imported into a container.</p></div>
+        <textarea rows="10" aria-label="Riftatlas decklist" className="w-full rounded-lg border border-slate-700 bg-slate-900 p-3 font-mono text-sm" placeholder={'Legend:\n1 Example Legend\n\nChampion:\n1 Example Champion\n\nMainDeck:\n3 Example Card\n\nBattlefields:\n1 Example Battlefield\n\nRunes:\n6 Example Rune\n\nSideboard:'} value={riftatlasText} onChange={event=>{setRiftatlasText(event.target.value);setPreview(null)}}/>
+        <button disabled={!riftatlasText.trim()} onClick={previewImport} className="rounded-lg bg-indigo-500 px-4 py-2 disabled:opacity-50">Preview Riftatlas list</button>
+        {previewError&&<div role="alert" className="text-sm text-red-300">{previewError}</div>}
+        {preview&&<div className="space-y-3" aria-live="polite">
+          {preview.errors.map(message=><div key={message} className="text-sm text-red-300">{message}</div>)}
+          {preview.missing.map((card,index)=><div key={`missing-${index}`} className="rounded-lg border border-amber-800 p-3 text-sm text-amber-200">Not in the local card database: {card.quantity} × {card.card_name} ({card.section}).</div>)}
+          {importedRows.map((card,index)=>{
+            const importId=`${card.definition_key}-${card.zone}-${index}`;
+            const rows=collection.filter(row=>row.definition_key===card.definition_key);
+            const validRows=rows.filter(row=>isAllowed(row));
+            const owned=validRows.reduce((sum,row)=>sum+Number(row.current_quantity),0);
+            const alreadyTaken=taken.filter(item=>item.import_id===importId).length;
+            const remaining=Math.max(0,Number(card.quantity)-alreadyTaken);
+            const sources=validRows.filter(row=>available(row)>0);
+            const selectedSource=sources.find(row=>sourceKey(row)===sourceSelection[importId])||sources[0];
+            return <div key={importId} className="rounded-lg border border-slate-700 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2"><div className="font-medium">{card.card_name} <span className="text-sm text-slate-400">× {card.quantity} · {card.zone}</span></div><div className="text-sm">{owned<card.quantity?<span className="text-amber-200">Missing {card.quantity-owned}</span>:<span className="text-emerald-300">Owned {owned}</span>}</div></div>
+              {legend&&!isAllowed(card)&&<p className="mt-2 text-sm text-amber-200">Outside {legend.card_name}&apos;s allowed domains; cannot be selected.</p>}
+              {!rows.length&&<p className="mt-2 text-sm text-amber-200">Not in your collection.</p>}
+              {rows.length>0&&!validRows.length&&legend&&<p className="mt-2 text-sm text-amber-200">Not available in the selected legend&apos;s domains.</p>}
+              {selectedSource&&remaining>0&&<div className="mt-3 flex flex-wrap items-end gap-2">
+                <label className="min-w-52 flex-1 text-xs text-slate-400">Take from<select className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-2 text-white" value={sourceKey(selectedSource)} onChange={event=>setSourceSelection(current=>({...current,[importId]:event.target.value}))}>{sources.map(source=><option key={sourceKey(source)} value={sourceKey(source)}>{source.card_name} · {source.container_name} · {source.finish} · {source.zone} ({available(source)} available)</option>)}</select></label>
+                <label className="text-xs text-slate-400">Quantity<input type="number" min="1" max={Math.min(remaining,available(selectedSource))} value={takeQuantity[importId]||1} onChange={event=>setTakeQuantity(current=>({...current,[importId]:event.target.value}))} className="mt-1 block w-20 rounded-lg border border-slate-700 bg-slate-900 px-2 py-2 text-white"/></label>
+                <button onClick={()=>takeImported(card,index)} className="rounded-lg bg-indigo-500 px-3 py-2 text-sm">Take {Math.min(remaining,available(selectedSource))}</button>
+              </div>}
+              {alreadyTaken>0&&<p className="mt-2 text-sm text-emerald-300">Taken for this list: {alreadyTaken} / {card.quantity}</p>}
+            </div>;
+          })}
+        </div>}
+      </section>
+
+      <section className="glass space-y-3 rounded-xl p-4">
+        <div><h2 className="font-semibold">Add owned cards</h2><p className="mt-1 text-sm text-slate-400">Only cards you currently own in a container are shown. Each source row remains separate so you can track split copies.</p></div>
+        <input aria-label="Search owned cards" value={query} onChange={event=>setQuery(event.target.value)} placeholder="Search owned cards or container…" className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2"/>
+        {!legend&&<p className="text-sm text-slate-500">Choose a legend to see cards allowed in its domains.</p>}
+        {legend&&allowedDomains.length>0&&<div className="max-h-96 space-y-2 overflow-y-auto">{ownedRows.map(card=><div key={sourceKey(card)} className="flex items-center gap-3 rounded-lg border border-slate-700 p-2">
+          {card.image_url&&<img src={card.image_url} alt="" className="h-16 w-12 object-cover"/>}
+          <div className="min-w-0 flex-1"><div className="truncate font-medium">{card.card_name}</div><div className="text-xs text-slate-400">{card.container_name} · {card.finish} · {card.zone} · {card.set_code} #{card.collector_num} · {available(card)} available</div></div>
+          <label className="text-xs text-slate-400">Qty<input aria-label={`Quantity of ${card.card_name} from ${card.container_name}`} type="number" min="1" max={available(card)} value={takeQuantity[sourceKey(card)]||1} onChange={event=>setTakeQuantity(current=>({...current,[sourceKey(card)]:event.target.value}))} className="mt-1 block w-16 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-white"/></label>
+          <button onClick={()=>addTaken(card,Math.min(available(card),Math.max(1,Number(takeQuantity[sourceKey(card)])||1)))} className="rounded-lg bg-indigo-500 px-3 py-2 text-sm">Take</button>
+        </div>)}{!ownedRows.length&&<p className="text-sm text-slate-500">No available owned cards match this search and legend&apos;s domains.</p>}</div>}
+      </section>
+    </>}
+
+    <section className="glass space-y-3 rounded-xl p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="font-semibold">Cards taken</h2><p className="mt-1 text-sm text-slate-400">Confirm each individual copy after returning it to its original container and zone.</p></div><span className="text-sm text-slate-400">{taken.filter(item=>!item.returned).length} still out · {taken.length} total</span></div>
+      {!taken.length?<p className="text-sm text-slate-500">No cards taken yet.</p>:<div className="space-y-2">{taken.map((item,index)=><div key={item.id} className={`flex items-center gap-3 rounded-lg border p-2 ${item.returned?'border-emerald-900 opacity-70':'border-slate-700'}`}>
+        {item.image_url&&<img src={item.image_url} alt="" className="h-14 w-10 object-cover"/>}
+        <div className="min-w-0 flex-1"><div className="font-medium">{item.card_name} <span className="text-xs text-slate-500">copy {index+1}</span></div><div className="text-xs text-slate-400">Return to {item.container_name} · {item.finish} · {item.zone} · {item.set_code} #{item.collector_num}</div></div>
+        <button aria-pressed={item.returned} onClick={()=>confirmReturn(item.id)} className={`rounded-lg px-3 py-2 text-sm ${item.returned?'bg-emerald-800':'bg-slate-700'}`}>{item.returned?'Returned ✓':'Confirm returned'}</button>
+      </div>)}</div>}
+      {!!taken.length&&<button onClick={()=>{setTaken([]);setPreview(null)}} className="rounded-lg border border-slate-700 px-3 py-2 text-sm">Clear checklist</button>}
+    </section>
+  </section>;
+}
 
 function NotFoundPage(){
   return <main className="mx-auto max-w-xl p-6"><div className="glass rounded-2xl p-6 text-center"><h1 className="text-3xl font-bold">404</h1><p className="mt-3 text-slate-500">Page not found.</p><NavLink href="/" className="mt-5 inline-flex rounded-lg bg-indigo-500 px-4 py-2 text-white">Return to Dashboard</NavLink></div></main>;

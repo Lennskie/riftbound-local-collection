@@ -9,7 +9,8 @@ import {listCards} from './cards.js';
 import {replaceBlueprint} from './blueprints.js';
 import {fetchCatalog,syncCatalog} from './catalog.js';
 import {summarizeDeck} from './deck-rules.js';
-import {importRiftatlasDeck,previewRiftatlasImport} from './riftatlas.js';
+import {listDeckBuilderCollection} from './deck-builder.js';
+import {importRiftatlasDeck,previewRiftatlasImport,resolveRiftatlas} from './riftatlas.js';
 import {addInventoryBulk,changeInventoryFinish,deleteInventoryEntry,setInventoryQuantity,transferInventory} from './inventory.js';
 import {registerScannerRoutes} from './scanner.js';
 
@@ -27,6 +28,8 @@ registerScannerRoutes(app,db);
 app.get('/api/catalog/status',(req,res)=>res.json({status:syncState,last_sync:meta('last_sync'),last_count:Number(meta('last_count')||0),last_error:meta('last_error')}));
 app.post('/api/catalog/sync',(req,res)=>{doSync().then(count=>res.status(202).json({status:'syncing',count})).catch(e=>res.status(502).json({error:e.message}))});
 app.get('/api/cards',(req,res)=>{const q=String(req.query.q||'').trim(),set=String(req.query.set||'').trim(),limit=Math.min(200,Math.max(1,Number(req.query.limit||60))),offset=Math.max(0,Number(req.query.offset||0));res.json(listCards(db,{q,set,limit,offset}))});
+app.get('/api/deck-builder/collection',(_req,res)=>res.json({cards:listDeckBuilderCollection(db)}));
+app.post('/api/deck-builder/riftatlas/preview',(req,res)=>{try{res.json(resolveRiftatlas(db,req.body?.text||''))}catch(e){res.status(400).json({error:e.message})}});
 app.get('/api/search',(req,res)=>{const q=String(req.query.q||'').trim();if(!q)return res.json({results:[]});const rows=db.prepare(`SELECT p.printing_id,p.card_name,p.variant_label,p.set_code,p.set_label,p.collector_num,p.image_url,i.container_id,i.finish,i.zone,i.current_quantity,c.name container_name,c.type container_type FROM card_printings p JOIN inventory i ON i.printing_id=p.printing_id JOIN containers c ON c.container_id=i.container_id WHERE p.is_active=1 AND i.current_quantity>0 AND c.container_id IS NOT NULL AND (p.card_name LIKE '%'||?||'%' OR p.definition_key LIKE '%'||?||'%') ORDER BY p.card_name,p.set_code,p.collector_num LIMIT 100`).all(q,q);res.json({results:rows})});
 app.get('/api/containers',(req,res)=>{const containers=db.prepare(`SELECT c.*,COALESCE(SUM(i.current_quantity),0) total_cards,(SELECT p.image_url FROM inventory legend_inventory JOIN card_printings p ON p.printing_id=legend_inventory.printing_id JOIN card_definitions d ON d.definition_key=p.definition_key WHERE legend_inventory.container_id=c.container_id AND legend_inventory.zone='main' AND legend_inventory.current_quantity>0 AND LOWER(d.type_line) LIKE '%legend%' ORDER BY p.card_name LIMIT 1) legend_image_url,(SELECT p.card_name FROM inventory legend_inventory JOIN card_printings p ON p.printing_id=legend_inventory.printing_id JOIN card_definitions d ON d.definition_key=p.definition_key WHERE legend_inventory.container_id=c.container_id AND legend_inventory.zone='main' AND legend_inventory.current_quantity>0 AND LOWER(d.type_line) LIKE '%legend%' ORDER BY p.card_name LIMIT 1) legend_name FROM containers c LEFT JOIN inventory i ON i.container_id=c.container_id GROUP BY c.container_id ORDER BY c.name`).all();res.json({containers})});
 app.post('/api/containers',(req,res)=>{const {name,type,description=''}=req.body||{};if(!name||!['premade','custom','bulk'].includes(type))return res.status(400).json({error:'name and valid type are required'});const id=randomUUID();db.prepare('INSERT INTO containers(container_id,name,type,description) VALUES(?,?,?,?)').run(id,name,type,description);res.status(201).json({container_id:id})});

@@ -10,7 +10,7 @@ export function openDb(filename){
   db.pragma('foreign_keys = ON');
   db.exec(`
     CREATE TABLE IF NOT EXISTS card_definitions (
-      definition_key TEXT PRIMARY KEY, card_name TEXT NOT NULL, type_line TEXT
+      definition_key TEXT PRIMARY KEY, card_name TEXT NOT NULL, type_line TEXT, domains TEXT
     );
     CREATE TABLE IF NOT EXISTS card_printings (
       printing_id TEXT PRIMARY KEY, definition_key TEXT NOT NULL, rifthunt_id TEXT,
@@ -71,6 +71,10 @@ export function openDb(filename){
   const printingColumns=db.prepare('PRAGMA table_info(card_printings)').all();
   if(!printingColumns.some(column=>column.name==='is_foil')){
     db.exec('ALTER TABLE card_printings ADD COLUMN is_foil INTEGER NOT NULL DEFAULT 0');
+  }
+  const definitionColumns=db.prepare('PRAGMA table_info(card_definitions)').all();
+  if(!definitionColumns.some(column=>column.name==='domains')){
+    db.exec('ALTER TABLE card_definitions ADD COLUMN domains TEXT');
   }
   return db;
 }

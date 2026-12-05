@@ -36,7 +36,7 @@ export function parseRiftatlas(text){
 
 export function resolveRiftatlas(db,text){
   const parsed=parseRiftatlas(text);
-  const lookup=db.prepare(`SELECT d.definition_key,d.card_name,d.type_line,
+  const lookup=db.prepare(`SELECT d.definition_key,d.card_name,d.type_line,d.domains,
       (SELECT p.printing_id FROM card_printings p WHERE p.definition_key=d.definition_key AND p.is_active=1
        ORDER BY p.set_code,p.collector_num,p.printing_id LIMIT 1) printing_id
     FROM card_definitions d WHERE d.definition_key=?`);

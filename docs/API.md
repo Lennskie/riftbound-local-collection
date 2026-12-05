@@ -13,6 +13,14 @@ Returns local active printings and available set filters.
 
 Searches definitions, printing names, and definition keys. Results include each inventory row's container, quantity, finish, and zone.
 
+### `GET /api/deck-builder/collection`
+
+Returns each positive-quantity inventory entry with its container, printing, finish, zone, type line, and catalog domains. This is read-only and includes bulk, custom, and premade containers.
+
+### `POST /api/deck-builder/riftatlas/preview`
+
+Accepts `{text}` and resolves a Riftatlas list against the local card database without changing inventory. The preview returns matched card definitions, unresolved names, and format errors for the Deck Builder to compare with owned collection entries.
+
 ## Containers
 
 - `GET /api/containers`

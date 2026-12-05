@@ -8,6 +8,12 @@ Use the dashboard to see containers, catalog status, last sync, and trigger a ma
 
 Create a bulk box, custom deck, or premade deck. Open a container to inspect inventory and generate its QR label.
 
+## Deck Builder
+
+Choose **Deck Builder** in the top navigation and select a legend you own. The page filters owned collection entries to the legend's allowed domains. Search by card or container, then choose a quantity and **Take**; cards remain in their original containers in the database. You can also paste a Riftatlas decklist to preview which names match the local database, which requested copies you own, and which are missing or outside the selected legend's domains. Select the physical source container when taking imported cards.
+
+The **Cards taken** checklist records every individual copy and its original container, finish, and zone. After playing, use **Confirm returned** beside each copy only after putting it back in that location. This checklist is temporary and does not change inventory. If the selected legend has no domain data, synchronize the catalog from the Dashboard and reload the Deck Builder.
+
 ### Edit a container
 
 On the **Containers** page, choose **Edit** next to the container you want to update. The app supports editing the existing container fields exposed by the backend: the container name and description.

@@ -5,6 +5,7 @@ export const ROUTES = {
   cards: '/cards',
   search: '/search-location',
   containers: '/containers',
+  deckBuilder: '/deck-builder',
   scan: '/scanner',
   scanner: '/scanner'
 };
@@ -14,6 +15,7 @@ const TAB_ALIASES = {
   cards: 'cards',
   search: 'search',
   containers: 'containers',
+  'deck-builder': 'deckBuilder',
   scan: 'scanner'
 };
 
@@ -45,6 +47,7 @@ export function getRoute(pathname) {
   if (path === ROUTES.cards) return { name: 'cards' };
   if (path === ROUTES.search) return { name: 'search' };
   if (path === ROUTES.containers) return { name: 'containers' };
+  if (path === ROUTES.deckBuilder) return { name: 'deckBuilder' };
   if (path === ROUTES.scanner) return { name: 'scanner' };
 
   const boxMatch = path.match(/^\/box\/([^/]+)$/);

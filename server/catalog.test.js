@@ -24,6 +24,12 @@ test('maps the provider type field and explicit type-line aliases',()=>{
   assert.equal(mapCard({name:'Unknown',set:'TST'}).type_line,null);
 });
 
+test('maps card domains from string, array, and object provider fields',()=>{
+  assert.deepEqual(JSON.parse(mapCard({...providerCards[1],domains:['Order','Fury']}).domains),['Order','Fury']);
+  assert.deepEqual(JSON.parse(mapCard({...providerCards[1],domain:'Order, Fury'}).domains),['Order','Fury']);
+  assert.deepEqual(JSON.parse(mapCard({...providerCards[1],domain:{name:'Order'}}).domains),['Order']);
+});
+
 test('maps foil metadata and stores it on the printing',()=>withDatabase(db=>{
   assert.equal(mapCard({...providerCards[0],is_foil:true}).is_foil,1);
   assert.equal(mapCard({...providerCards[0],is_foil:false,foil:true}).is_foil,0);
@@ -76,4 +82,9 @@ test('sync stores definition types and deactivates removed printings',()=>withDa
   assert.equal(syncCatalog(db,{cards:[providerCards[0]]}),1);
   assert.equal(db.prepare('SELECT is_active FROM card_printings WHERE printing_id=?').get('ogn-275-298').is_active,0);
   assert.equal(db.prepare("SELECT value FROM catalog_meta WHERE key='last_count'").get().value,'1');
+}));
+
+test('sync persists legend domains on card definitions',()=>withDatabase(db=>{
+  syncCatalog(db,{cards:[{...providerCards[1],domains:['Order','Fury']}]});
+  assert.deepEqual(JSON.parse(db.prepare('SELECT domains FROM card_definitions WHERE definition_key=?').get('lux, lady of luminosity').domains),['Order','Fury']);
 }));
