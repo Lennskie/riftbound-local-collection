@@ -8,6 +8,8 @@
 - `containers`: physical premade decks, custom decks, and bulk boxes.
 - `inventory`: quantity by container + printing + finish + `main`/`sideboard` zone. Existing inventory is migrated to `main`.
 - `premade_blueprints`: locked expected definition quantities for premade and custom decks.
+- `deck_builder_decks`: named Deck Builder sessions with active/restored status and their selected legend.
+- `deck_builder_cards`: per-copy reservations linked to their original source container, printing, finish, and zone. Reservations do not modify `inventory`; active deck reservations reduce the quantity available to other decks.
 - `catalog_meta`: sync timestamps, counts, and errors, plus `scanner_version` and `scanner_hash` for the phone scanner snapshot.
 
 The Deck Builder uses each legend's catalog domain list to filter owned cards. Catalog synchronization stores domains from the provider feed; existing databases gain the field automatically and populate it on the next sync.

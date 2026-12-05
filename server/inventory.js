@@ -1,10 +1,17 @@
 import {assertDeckUpdate} from './deck-rules.js';
+import {activeDeckBuilderReservations} from './deck-builder.js';
 
 const FINISHES=['normal','foil'];
 const ZONES=['main','sideboard'];
 
+function assertNotReserved(db,containerId,{printing_id,finish,zone},quantity){
+  const reserved=activeDeckBuilderReservations(db,{container_id:containerId,printing_id,finish,zone});
+  if(quantity<reserved)throw new Error(`Cannot reduce inventory below ${reserved} copies reserved by active Deck Builder decks`);
+}
+
 export function setInventoryQuantity(db,containerId,{printing_id,finish='normal',zone='main',quantity}){
   const save=db.transaction(()=>{
+    assertNotReserved(db,containerId,{printing_id,finish,zone},quantity);
     assertDeckUpdate(db,containerId,[{printing_id,finish,zone,quantity,mode:'set'}]);
     if(quantity===0){
       db.prepare('DELETE FROM inventory WHERE container_id=? AND printing_id=? AND finish=? AND zone=?').run(containerId,printing_id,finish,zone);
@@ -19,6 +26,7 @@ export function setInventoryQuantity(db,containerId,{printing_id,finish='normal'
 
 export function deleteInventoryEntry(db,containerId,{printing_id,finish='normal',zone='main'}){
   if(!printing_id||!FINISHES.includes(finish)||!ZONES.includes(zone))throw new Error('printing_id, valid finish, and valid zone are required');
+  assertNotReserved(db,containerId,{printing_id,finish,zone},0);
   return db.prepare('DELETE FROM inventory WHERE container_id=? AND printing_id=? AND finish=? AND zone=?')
     .run(containerId,printing_id,finish,zone).changes;
 }
@@ -30,6 +38,7 @@ export function changeInventoryFinish(db,containerId,{printing_id,finish='normal
     const source=db.prepare('SELECT current_quantity FROM inventory WHERE container_id=? AND printing_id=? AND finish=? AND zone=?')
       .get(containerId,printing_id,finish,zone);
     if(!source)throw new Error('Inventory entry not found');
+    assertNotReserved(db,containerId,{printing_id,finish,zone},0);
     db.prepare('DELETE FROM inventory WHERE container_id=? AND printing_id=? AND finish=? AND zone=?')
       .run(containerId,printing_id,finish,zone);
     db.prepare(`INSERT INTO inventory(container_id,printing_id,finish,zone,current_quantity) VALUES(?,?,?,?,?)
@@ -73,6 +82,7 @@ export function transferInventory(db,{from_container_id,to_container_id,printing
     const source=db.prepare('SELECT current_quantity FROM inventory WHERE container_id=? AND printing_id=? AND finish=? AND zone=?')
       .get(from_container_id,printing_id,finish,fromZone);
     if(!source||source.current_quantity<quantity)throw new Error('Not enough inventory in source container');
+    assertNotReserved(db,from_container_id,{printing_id,finish,zone:fromZone},source.current_quantity-quantity);
     db.prepare('UPDATE inventory SET current_quantity=current_quantity-? WHERE container_id=? AND printing_id=? AND finish=? AND zone=?')
       .run(quantity,from_container_id,printing_id,finish,fromZone);
     assertDeckUpdate(db,to_container_id,[{printing_id,finish,zone:toZone,quantity,mode:'add'}]);

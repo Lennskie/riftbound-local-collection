@@ -5,7 +5,11 @@ import path from 'node:path';
 import test from 'node:test';
 import Database from 'better-sqlite3';
 import {openDb} from './db.js';
-import {listDeckBuilderCollection} from './deck-builder.js';
+import {
+  createDeckBuilderDeck,getDeckBuilderDeck,listDeckBuilderCollection,listDeckBuilderDecks,
+  restoreDeckBuilderDeck,returnDeckBuilderCard,takeDeckBuilderCard
+} from './deck-builder.js';
+import {setInventoryQuantity} from './inventory.js';
 
 test('existing databases gain a domains column without losing definitions',()=>{
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'deck-builder-migration-test-'));
@@ -48,5 +52,98 @@ test('deck builder collection includes owned cards from every container without 
     assert.equal(db.prepare('SELECT SUM(current_quantity) quantity FROM inventory').get().quantity,3);
   }finally{
     db.close();fs.rmSync(directory,{recursive:true,force:true});
+  }
+});
+
+test('active decks share reservations and restore releases them without moving inventory',()=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'deck-builder-reservation-test-'));
+  const db=openDb(path.join(directory,'test.db'));
+  try{
+    const insertDefinition=db.prepare('INSERT INTO card_definitions(definition_key,card_name,type_line,domains) VALUES(?,?,?,?)');
+    insertDefinition.run('test legend','Test Legend','Legend',JSON.stringify(['Order']));
+    insertDefinition.run('test unit','Test Unit','Unit',JSON.stringify(['Order']));
+    const insertPrinting=db.prepare('INSERT INTO card_printings(printing_id,definition_key,card_name,set_code,collector_num,synced_at) VALUES(?,?,?,?,?,?)');
+    insertPrinting.run('legend-printing','test legend','Test Legend','TST',1,'test');
+    insertPrinting.run('unit-printing','test unit','Test Unit','TST',2,'test');
+    db.prepare('INSERT INTO containers(container_id,name,type) VALUES(?,?,?)').run('box-a','Box A','bulk');
+    const insertInventory=db.prepare('INSERT INTO inventory(container_id,printing_id,finish,zone,current_quantity) VALUES(?,?,?,?,?)');
+    insertInventory.run('box-a','legend-printing','normal','main',1);
+    insertInventory.run('box-a','unit-printing','normal','main',2);
+
+    const first=createDeckBuilderDeck(db,{name:'First deck',legend_key:'test legend'});
+    const second=createDeckBuilderDeck(db,{name:'Second deck',legend_key:'test legend'});
+    assert.equal(listDeckBuilderCollection(db).find(card=>card.printing_id==='legend-printing').reserved_quantity,0);
+    assert.throws(()=>takeDeckBuilderCard(db,first,{
+      container_id:'box-a',printing_id:'legend-printing',finish:'normal',zone:'main',quantity:1
+    }),/selected legend is represented by the deck/);
+    const source={container_id:'box-a',printing_id:'unit-printing',finish:'normal',zone:'main'};
+    takeDeckBuilderCard(db,first,{...source,quantity:1});
+    takeDeckBuilderCard(db,second,{...source,quantity:1});
+
+    assert.throws(()=>takeDeckBuilderCard(db,second,{...source,quantity:1}),/unreserved copies remain/);
+    const firstItem=listDeckBuilderDecks(db).find(deck=>deck.deck_id===first).cards[0];
+    returnDeckBuilderCard(db,first,firstItem.item_id);
+    assert.equal(listDeckBuilderCollection(db).find(card=>card.printing_id==='unit-printing').reserved_quantity,1);
+    takeDeckBuilderCard(db,first,{...source,quantity:1});
+    assert.equal(listDeckBuilderCollection(db).find(card=>card.printing_id==='unit-printing').reserved_quantity,2);
+    assert.equal(listDeckBuilderDecks(db).length,2);
+    assert.equal(getDeckBuilderDeck(db,first).deck_id,first);
+    assert.equal(db.prepare('SELECT current_quantity FROM inventory WHERE container_id=? AND printing_id=?').get('box-a','unit-printing').current_quantity,2);
+    assert.throws(()=>setInventoryQuantity(db,'box-a',{...source,quantity:1}),/reserved by active Deck Builder decks/);
+
+    restoreDeckBuilderDeck(db,first);
+    assert.equal(listDeckBuilderCollection(db).find(card=>card.printing_id==='unit-printing').reserved_quantity,1);
+    restoreDeckBuilderDeck(db,second);
+    assert.equal(listDeckBuilderCollection(db).find(card=>card.printing_id==='unit-printing').reserved_quantity,0);
+    setInventoryQuantity(db,'box-a',{...source,quantity:1});
+    assert.equal(db.prepare('SELECT current_quantity FROM inventory WHERE container_id=? AND printing_id=?').get('box-a','unit-printing').current_quantity,1);
+  }finally{
+    db.close();fs.rmSync(directory,{recursive:true,force:true});
+  }
+});
+
+test('existing deck reservation tables gain the Riftatlas import identifier column',()=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'deck-builder-import-migration-test-'));
+  const filename=path.join(directory,'test.db');
+  const db=openDb(filename);
+  try{
+    db.exec('ALTER TABLE deck_builder_cards DROP COLUMN import_id');
+  }finally{
+    db.close();
+  }
+  const migrated=openDb(filename);
+  try{
+    assert.ok(migrated.prepare('PRAGMA table_info(deck_builder_cards)').all()
+      .some(column=>column.name==='import_id'));
+    assert.doesNotThrow(()=>getDeckBuilderDeck(migrated,'missing-deck'));
+  }finally{
+    migrated.close();fs.rmSync(directory,{recursive:true,force:true});
+  }
+});
+
+test('database migration releases legend copies reserved by the previous Deck Builder behavior',()=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'deck-builder-legend-reservation-migration-test-'));
+  const filename=path.join(directory,'test.db');
+  const db=openDb(filename);
+  db.prepare('INSERT INTO card_definitions(definition_key,card_name,type_line,domains) VALUES(?,?,?,?)')
+    .run('test legend','Test Legend','Legend',JSON.stringify(['Order']));
+  db.prepare('INSERT INTO card_printings(printing_id,definition_key,card_name,set_code,collector_num,synced_at) VALUES(?,?,?,?,?,?)')
+    .run('legend-printing','test legend','Test Legend','TST',1,'test');
+  db.prepare('INSERT INTO containers(container_id,name,type) VALUES(?,?,?)').run('box-a','Box A','bulk');
+  db.prepare('INSERT INTO inventory(container_id,printing_id,finish,zone,current_quantity) VALUES(?,?,?,?,?)')
+    .run('box-a','legend-printing','normal','main',1);
+  db.prepare('INSERT INTO deck_builder_decks(deck_id,name,legend_key) VALUES(?,?,?)')
+    .run('deck-a','Test deck','test legend');
+  db.prepare(`INSERT INTO deck_builder_cards(item_id,deck_id,container_id,printing_id,finish,zone)
+    VALUES(?,?,?,?,?,?)`).run('item-a','deck-a','box-a','legend-printing','normal','main');
+  db.close();
+
+  const migrated=openDb(filename);
+  try{
+    assert.equal(migrated.prepare("SELECT returned FROM deck_builder_cards WHERE item_id='item-a'").get().returned,1);
+    assert.equal(listDeckBuilderCollection(migrated)[0].reserved_quantity,0);
+    assert.equal(getDeckBuilderDeck(migrated,'deck-a').cards.length,0);
+  }finally{
+    migrated.close();fs.rmSync(directory,{recursive:true,force:true});
   }
 });

@@ -6,6 +6,8 @@ export const ROUTES = {
   search: '/search-location',
   containers: '/containers',
   deckBuilder: '/deck-builder',
+  editDeck: deckId => `/edit/${encodeURIComponent(deckId)}`,
+  restoreDeck: deckId => `/restore/${encodeURIComponent(deckId)}`,
   scan: '/scanner',
   scanner: '/scanner'
 };
@@ -31,6 +33,11 @@ export function isValidContainerId(value) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(candidate);
 }
 
+export function isValidDeckId(value) {
+  const candidate = String(value ?? '').trim();
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(candidate);
+}
+
 export function getRoute(pathname) {
   const base = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
   const url = new URL(String(pathname || '/'), base);
@@ -49,6 +56,18 @@ export function getRoute(pathname) {
   if (path === ROUTES.containers) return { name: 'containers' };
   if (path === ROUTES.deckBuilder) return { name: 'deckBuilder' };
   if (path === ROUTES.scanner) return { name: 'scanner' };
+
+  const editDeckMatch = path.match(/^\/edit\/([^/]+)$/);
+  if (editDeckMatch) {
+    const id = decodeURIComponent(editDeckMatch[1]);
+    return isValidDeckId(id) ? {name: 'editDeck', id} : {name: 'not-found'};
+  }
+
+  const restoreDeckMatch = path.match(/^\/restore\/([^/]+)$/);
+  if (restoreDeckMatch) {
+    const id = decodeURIComponent(restoreDeckMatch[1]);
+    return isValidDeckId(id) ? {name: 'restoreDeck', id} : {name: 'not-found'};
+  }
 
   const boxMatch = path.match(/^\/box\/([^/]+)$/);
   if (boxMatch) {
