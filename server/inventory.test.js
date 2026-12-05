@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {openDb} from './db.js';
-import {addInventoryBulk,deleteInventoryEntry,setInventoryQuantity,transferInventory} from './inventory.js';
+import {addInventoryBulk,changeInventoryFinish,deleteInventoryEntry,setInventoryQuantity,transferInventory} from './inventory.js';
 
 function withDatabase(run){
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'inventory-test-'));
@@ -44,6 +44,18 @@ test('deletion removes only the selected finish and zone',()=>withDatabase(db=>{
   assert.deepEqual(db.prepare('SELECT finish,zone,current_quantity FROM inventory').all(),[
     {finish:'normal',zone:'main',current_quantity:2}
   ]);
+}));
+
+test('finish can be changed without changing quantity or zone',()=>withDatabase(db=>{
+  setInventoryQuantity(db,'bulk',{printing_id:'unit-a',quantity:2});
+  assert.equal(changeInventoryFinish(db,'bulk',{printing_id:'unit-a',finish:'normal',to_finish:'foil',zone:'main'}),2);
+  assert.deepEqual(db.prepare('SELECT finish,zone,current_quantity FROM inventory').all(),[
+    {finish:'foil',zone:'main',current_quantity:2}
+  ]);
+  addInventoryBulk(db,'bulk',[{printing_id:'unit-a',finish:'normal',quantity:1}]);
+  assert.equal(changeInventoryFinish(db,'bulk',{printing_id:'unit-a',finish:'foil',to_finish:'normal',zone:'main'}),2);
+  assert.equal(db.prepare("SELECT current_quantity FROM inventory WHERE printing_id='unit-a'").get().current_quantity,3);
+  assert.throws(()=>changeInventoryFinish(db,'bulk',{printing_id:'missing',to_finish:'foil'}),/not found/);
 }));
 
 test('bulk additions preserve sideboard/foil rows and roll back a deck-limit violation',()=>withDatabase(db=>{
