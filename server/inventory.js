@@ -23,6 +23,23 @@ export function deleteInventoryEntry(db,containerId,{printing_id,finish='normal'
     .run(containerId,printing_id,finish,zone).changes;
 }
 
+export function changeInventoryFinish(db,containerId,{printing_id,finish='normal',to_finish,zone='main'}){
+  if(!printing_id||!FINISHES.includes(finish)||!FINISHES.includes(to_finish)||!ZONES.includes(zone))throw new Error('printing_id, valid finish, valid to_finish, and valid zone are required');
+  if(finish===to_finish)return 0;
+  const change=db.transaction(()=>{
+    const source=db.prepare('SELECT current_quantity FROM inventory WHERE container_id=? AND printing_id=? AND finish=? AND zone=?')
+      .get(containerId,printing_id,finish,zone);
+    if(!source)throw new Error('Inventory entry not found');
+    db.prepare('DELETE FROM inventory WHERE container_id=? AND printing_id=? AND finish=? AND zone=?')
+      .run(containerId,printing_id,finish,zone);
+    db.prepare(`INSERT INTO inventory(container_id,printing_id,finish,zone,current_quantity) VALUES(?,?,?,?,?)
+      ON CONFLICT(container_id,printing_id,finish,zone) DO UPDATE SET current_quantity=current_quantity+excluded.current_quantity`)
+      .run(containerId,printing_id,to_finish,zone,source.current_quantity);
+    return source.current_quantity;
+  });
+  return change();
+}
+
 export function addInventoryBulk(db,containerId,cards){
   if(!Array.isArray(cards))throw new Error('cards must be an array');
   const changes=cards.map(card=>({

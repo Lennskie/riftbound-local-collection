@@ -10,7 +10,7 @@ import {replaceBlueprint} from './blueprints.js';
 import {fetchCatalog,syncCatalog} from './catalog.js';
 import {summarizeDeck} from './deck-rules.js';
 import {importRiftatlasDeck,previewRiftatlasImport} from './riftatlas.js';
-import {addInventoryBulk,deleteInventoryEntry,setInventoryQuantity,transferInventory} from './inventory.js';
+import {addInventoryBulk,changeInventoryFinish,deleteInventoryEntry,setInventoryQuantity,transferInventory} from './inventory.js';
 import {registerScannerRoutes} from './scanner.js';
 
 const PORT=Number(process.env.PORT||8080), HOST=process.env.HOST||'0.0.0.0';
@@ -36,7 +36,7 @@ app.post('/api/containers/:id/riftatlas/preview',(req,res)=>{try{res.json(previe
 app.post('/api/containers/:id/riftatlas/import',(req,res)=>{try{res.json(importRiftatlasDeck(db,req.params.id,req.body?.text||''))}catch(e){res.status(400).json({error:e.message})}});
 app.put('/api/containers/:id',(req,res)=>{const c=db.prepare('SELECT * FROM containers WHERE container_id=?').get(req.params.id);if(!c)return res.status(404).json({error:'Container not found'});const {name,description}=req.body||{};db.prepare('UPDATE containers SET name=COALESCE(?,name),description=COALESCE(?,description) WHERE container_id=?').run(name,description,req.params.id);res.json({ok:true})});
 app.delete('/api/containers/:id',(req,res)=>{const c=db.prepare('SELECT * FROM containers WHERE container_id=?').get(req.params.id);if(!c)return res.status(404).json({error:'Container not found'});const count=db.prepare('SELECT COALESCE(SUM(current_quantity),0) n FROM inventory WHERE container_id=?').get(req.params.id).n;if(count>0&&req.query.force!=='true')return res.status(409).json({error:'Container is not empty; use ?force=true to delete it'});db.prepare('DELETE FROM containers WHERE container_id=?').run(req.params.id);res.status(204).end()});
-app.put('/api/containers/:id/inventory',(req,res)=>{try{setInventoryQuantity(db,req.params.id,req.body||{});res.json({ok:true})}catch(e){res.status(400).json({error:e.message})}});
+app.put('/api/containers/:id/inventory',(req,res)=>{try{if(req.body?.to_finish)changeInventoryFinish(db,req.params.id,req.body||{});else setInventoryQuantity(db,req.params.id,req.body||{});res.json({ok:true})}catch(e){res.status(400).json({error:e.message})}});
 app.delete('/api/containers/:id/inventory',(req,res)=>{try{if(!deleteInventoryEntry(db,req.params.id,req.query))return res.status(404).json({error:'Inventory entry not found'});res.status(204).end()}catch(e){res.status(400).json({error:e.message})}});
 app.post('/api/containers/:id/inventory/bulk',(req,res)=>{try{const added=addInventoryBulk(db,req.params.id,req.body?.cards);res.json({added})}catch(e){res.status(400).json({error:e.message})}});
 app.post('/api/transfer',(req,res)=>{try{transferInventory(db,req.body||{});res.json({ok:true})}catch(e){res.status(400).json({error:e.message})}});
