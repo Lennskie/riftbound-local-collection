@@ -20,9 +20,10 @@ export default function CardScanner({
   container,
   initialQuantity=1,
   initialZone='main',
-  onDone
+  onDone,
+  onSelectCard
 }){
-  const isValidContainer=validContainer(container);
+  const isValidContainer=Boolean(onSelectCard)||validContainer(container);
   const [catalog,setCatalog]=useState(null);
   const [catalogError,setCatalogError]=useState('');
   const [catalogLoad,setCatalogLoad]=useState(0);
@@ -151,16 +152,20 @@ export default function CardScanner({
     setSaving(true);
     setActionError('');
     const selectedPrinting=current.printings[current.printingIndex||0];
-    const selectedZone=zoneForCard(current.definition.type_line,zone,container.type);
     try{
-      await addInventoryCard(container.container_id,{
-        printing_id:selectedPrinting.printing_id,
-        quantity,
-        finish,
-        zone:selectedZone
-      });
+      if(onSelectCard){
+        await onSelectCard({definition:current.definition,printing:selectedPrinting,finish,quantity});
+      }else{
+        const selectedZone=zoneForCard(current.definition.type_line,zone,container.type);
+        await addInventoryCard(container.container_id,{
+          printing_id:selectedPrinting.printing_id,
+          quantity,
+          finish,
+          zone:selectedZone
+        });
+      }
       setSessionCount(count=>count+quantity);
-      setNotice(`Added ${quantity} × ${current.definition.card_name}.`);
+      setNotice(`${onSelectCard?'Selected':'Added'} ${quantity} × ${current.definition.card_name}.`);
       setQuantity(1);
       setCurrent(null);
       setResetKey(key=>key+1);
@@ -195,14 +200,14 @@ export default function CardScanner({
 
   const selectedPrinting=current?.printings[current.printingIndex||0];
   const singlePrinting=current?.printings.length===1;
-  const forcedMain=current&&zoneForCard(current.definition.type_line,'sideboard',container.type)==='main';
+  const forcedMain=current&&container&&zoneForCard(current.definition.type_line,'sideboard',container.type)==='main';
 
   return <div className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-scanner text-white">
     <header className="z-20 flex min-h-14 items-center justify-between gap-3 border-b border-slate-700 bg-scanner-bar px-3 py-2">
       <button type="button" onClick={()=>onDone?.()} className="min-h-11 px-3 font-semibold">Done</button>
       <div className="min-w-0 flex-1 text-center">
-        <div className="truncate font-semibold">{container.name}</div>
-        <div className="text-xs text-slate-300">Added this session: {sessionCount}</div>
+        <div className="truncate font-semibold">{container?.name||'Deck Builder'}</div>
+        <div className="text-xs text-slate-300">{onSelectCard?'Cards selected':'Added this session'}: {sessionCount}</div>
       </div>
       <span aria-hidden="true" className="w-14"/>
     </header>
@@ -282,7 +287,7 @@ export default function CardScanner({
               <input type="number" min="1" step="1" value={quantity} onChange={event=>setQuantity(clampQuantity(event.target.value))} aria-label="Quantity to add" className="h-11 w-16 bg-white px-2 text-center text-black"/>
               <button type="button" aria-label="Increase quantity" onClick={()=>setQuantity(value=>value+1)} className="min-h-11 min-w-11 border border-slate-600">+</button>
             </label>
-            {container.type!=='bulk'&&<label className="flex items-center justify-center gap-3 text-sm">
+            {container&&container.type!=='bulk'&&<label className="flex items-center justify-center gap-3 text-sm">
               <span>Zone</span>
               <select value={forcedMain?'main':zone} disabled={forcedMain} onChange={event=>setZone(event.target.value)} className="min-h-11 border border-slate-600 bg-white px-3 text-black">
                 <option value="main">Main deck</option><option value="sideboard">Sideboard</option>
@@ -292,7 +297,7 @@ export default function CardScanner({
           </div>
           <div className="sticky bottom-0 mt-auto flex gap-3 bg-scanner-panel/97 py-3">
             <button type="button" onClick={retry} className="min-h-12 flex-1 border border-slate-400 font-semibold">RETRY</button>
-            <button type="button" disabled={saving} onClick={addCurrent} className="min-h-12 flex-1 bg-indigo-500 font-semibold disabled:opacity-50">{saving?'Adding…':'ADD'}</button>
+            <button type="button" disabled={saving} onClick={addCurrent} className="min-h-12 flex-1 bg-indigo-500 font-semibold disabled:opacity-50">{saving?'Adding…':onSelectCard?'USE FOR DECK':'ADD'}</button>
           </div>
         </div>
       </div>}

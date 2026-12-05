@@ -27,3 +27,13 @@ test('warns about oversized zones while enforcing copy limits across printings a
   assert.ok(result.violations.some(message=>message.includes('4 copies exceeds the 3-copy limit')));
   assert.deepEqual(result.warnings,['Sideboard has 13 cards; recommended maximum is 10.']);
 });
+
+test('groups normal rune printings together while keeping alternate-art runes distinct',()=>{
+  const result=summarizeDeck([
+    {definition_key:'mind rune',card_name:'Mind Rune',type_line:'Rune',zone:'main',quantity:4,printing_id:'ogn-mind',alternate_art:0},
+    {definition_key:'mind rune',card_name:'Mind Rune',type_line:'Rune',zone:'main',quantity:2,printing_id:'sdf-mind',alternate_art:0},
+    {definition_key:'mind rune',card_name:'Mind Rune (Alternate Art)',type_line:'Rune',zone:'main',quantity:1,printing_id:'alt-mind',alternate_art:1}
+  ]);
+  assert.equal(result.summary.runes,7);
+  assert.deepEqual(result.violations,[]);
+});

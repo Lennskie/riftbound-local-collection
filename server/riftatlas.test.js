@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {openDb} from './db.js';
-import {importRiftatlasDeck,previewRiftatlasImport} from './riftatlas.js';
+import {importRiftatlasDeck,previewRiftatlasImport,resolveRiftatlas} from './riftatlas.js';
 import {normalizeDefinition} from './catalog.js';
 
 const decklist=`Legend:
@@ -63,10 +63,28 @@ function makeDatabase(){
     insertDefinition.run(definition_key,name,type);
     insertPrinting.run(`printing-${index}`,definition_key,name,'TST',index,'test');
   }
+  db.prepare(`INSERT INTO card_printings(
+    printing_id,definition_key,card_name,set_code,collector_num,alternate_art,synced_at
+  ) VALUES(?,?,?,?,?,?,?)`).run('mind-rune-alt','mind rune','Mind Rune (Alternate Art)','ALT',1,1,'test');
   insertContainer.run('premade','Lux','premade');
   insertContainer.run('bulk','Bulk','bulk');
   return {db,directory};
 }
+
+test('resolves alternate-art runes separately from normal rune printings',()=>{
+  const {db,directory}=makeDatabase();
+  try{
+    const result=resolveRiftatlas(db,'Runes:\n6 Mind Rune\n1 Mind Rune (Alternate Art)');
+    assert.deepEqual(result.cards.map(card=>({
+      quantity:card.quantity,printing_id:card.printing_id,alternate_art:card.alternate_art
+    })),[
+      {quantity:6,printing_id:'printing-19',alternate_art:0},
+      {quantity:1,printing_id:'mind-rune-alt',alternate_art:1}
+    ]);
+  }finally{
+    db.close();fs.rmSync(directory,{recursive:true,force:true});
+  }
+});
 
 test('previews and imports the supplied Riftatlas list as a locked premade deck',()=>{
   const {db,directory}=makeDatabase();

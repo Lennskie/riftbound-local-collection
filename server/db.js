@@ -10,7 +10,7 @@ export function openDb(filename){
   db.pragma('foreign_keys = ON');
   db.exec(`
     CREATE TABLE IF NOT EXISTS card_definitions (
-      definition_key TEXT PRIMARY KEY, card_name TEXT NOT NULL, type_line TEXT
+      definition_key TEXT PRIMARY KEY, card_name TEXT NOT NULL, type_line TEXT, domains TEXT
     );
     CREATE TABLE IF NOT EXISTS card_printings (
       printing_id TEXT PRIMARY KEY, definition_key TEXT NOT NULL, rifthunt_id TEXT,
@@ -45,6 +45,26 @@ export function openDb(filename){
       FOREIGN KEY(definition_key) REFERENCES card_definitions(definition_key) ON DELETE RESTRICT
     );
     CREATE TABLE IF NOT EXISTS catalog_meta (key TEXT PRIMARY KEY, value TEXT);
+    CREATE TABLE IF NOT EXISTS deck_builder_decks (
+      deck_id TEXT PRIMARY KEY, name TEXT NOT NULL, legend_key TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','restored')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY(legend_key) REFERENCES card_definitions(definition_key) ON DELETE RESTRICT
+    );
+    CREATE TABLE IF NOT EXISTS deck_builder_cards (
+      item_id TEXT PRIMARY KEY, deck_id TEXT NOT NULL, container_id TEXT,
+      printing_id TEXT NOT NULL, finish TEXT NOT NULL CHECK(finish IN ('normal','foil')),
+      zone TEXT NOT NULL CHECK(zone IN ('main','sideboard')), import_id TEXT,
+      returned INTEGER NOT NULL DEFAULT 0 CHECK(returned IN (0,1)),
+      taken_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY(deck_id) REFERENCES deck_builder_decks(deck_id) ON DELETE CASCADE,
+      FOREIGN KEY(container_id) REFERENCES containers(container_id) ON DELETE SET NULL,
+      FOREIGN KEY(printing_id) REFERENCES card_printings(printing_id) ON DELETE RESTRICT
+    );
+    CREATE INDEX IF NOT EXISTS idx_deck_builder_cards_deck ON deck_builder_cards(deck_id,returned);
+    CREATE INDEX IF NOT EXISTS idx_deck_builder_cards_source
+      ON deck_builder_cards(container_id,printing_id,finish,zone,returned);
   `);
   const inventoryColumns=db.prepare('PRAGMA table_info(inventory)').all();
   if(!inventoryColumns.some(column=>column.name==='zone')){
@@ -72,5 +92,19 @@ export function openDb(filename){
   if(!printingColumns.some(column=>column.name==='is_foil')){
     db.exec('ALTER TABLE card_printings ADD COLUMN is_foil INTEGER NOT NULL DEFAULT 0');
   }
+  const definitionColumns=db.prepare('PRAGMA table_info(card_definitions)').all();
+  if(!definitionColumns.some(column=>column.name==='domains')){
+    db.exec('ALTER TABLE card_definitions ADD COLUMN domains TEXT');
+  }
+  const deckBuilderCardColumns=db.prepare('PRAGMA table_info(deck_builder_cards)').all();
+  if(deckBuilderCardColumns.length&&!deckBuilderCardColumns.some(column=>column.name==='import_id')){
+    db.exec('ALTER TABLE deck_builder_cards ADD COLUMN import_id TEXT');
+  }
+  db.exec(`UPDATE deck_builder_cards SET returned=1
+    WHERE returned=0 AND printing_id IN (
+      SELECT p.printing_id FROM card_printings p
+      JOIN card_definitions d ON d.definition_key=p.definition_key
+      WHERE LOWER(COALESCE(d.type_line,'')) LIKE '%legend%'
+    )`);
   return db;
 }

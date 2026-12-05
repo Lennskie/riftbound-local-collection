@@ -13,6 +13,44 @@ Returns local active printings and available set filters.
 
 Searches definitions, printing names, and definition keys. Results include each inventory row's container, quantity, finish, and zone.
 
+### `GET /api/deck-builder/collection`
+
+Returns each positive-quantity inventory entry with its container, printing, finish, zone, type line, catalog domains, and `reserved_quantity` across all active decks. This is read-only and includes bulk, custom, and premade containers.
+
+### `GET /api/deck-builder/decks`
+
+Returns active saved decks and their currently reserved card copies.
+
+### `GET /api/deck-builder/decks/:deckId`
+
+Returns the requested active deck and reserved cards, or `404` if it is not active.
+
+### `POST /api/deck-builder/decks`
+
+Accepts `{name,legend_key}` and creates a named active deck.
+
+### `PUT /api/deck-builder/decks/:deckId`
+
+Accepts `{name}` to rename an active deck.
+
+### `POST /api/deck-builder/decks/:deckId/cards`
+
+Accepts `{container_id,printing_id,finish,zone,quantity,import_id?}` to reserve available owned copies. Reservations are validated atomically across every active deck and do not change inventory quantities.
+
+### `POST /api/deck-builder/decks/:deckId/cards/:itemId/return`
+
+Marks a reserved copy returned to its original location, releasing it to other active decks.
+
+### `POST /api/deck-builder/decks/:deckId/restore`
+
+Closes an active deck and releases all of its remaining card reservations.
+
+The frontend uses `/edit/<deck UUID>` for editing and `/restore/<deck UUID>` for reviewing original card locations and confirming restoration.
+
+### `POST /api/deck-builder/riftatlas/preview`
+
+Accepts `{text}` and resolves a Riftatlas list against the local card database without changing inventory. The preview returns matched card definitions, unresolved names, and format errors for the Deck Builder to compare with owned collection entries.
+
 ## Containers
 
 - `GET /api/containers`

@@ -17,9 +17,12 @@ export function summarizeDeck(cards){
     const quantity=Number(card.current_quantity??card.quantity??0);
     if(quantity<=0)continue;
     const type=cardType(card.type_line);
-    const identity=definitions.get(card.definition_key)||{name:card.card_name,quantity:0,type};
+    const identityKey=type==='rune'&&Number(card.alternate_art)
+      ?`${card.definition_key}\0${card.printing_id||'alternate-art'}`
+      :card.definition_key;
+    const identity=definitions.get(identityKey)||{name:card.card_name,quantity:0,type};
     identity.quantity+=quantity;
-    definitions.set(card.definition_key,identity);
+    definitions.set(identityKey,identity);
     if(type==='rune')summary.runes+=quantity;
     else if(type==='legend')summary.legends+=quantity;
     else if(type==='battlefield')summary.battlefields+=quantity;
@@ -42,7 +45,7 @@ export function summarizeDeck(cards){
 }
 
 export function deckCards(db,containerId){
-  return db.prepare(`SELECT i.printing_id,i.finish,i.zone,i.current_quantity,p.definition_key,p.card_name,d.type_line
+  return db.prepare(`SELECT i.printing_id,i.finish,i.zone,i.current_quantity,p.definition_key,p.card_name,p.alternate_art,d.type_line
     FROM inventory i JOIN card_printings p ON p.printing_id=i.printing_id
     JOIN card_definitions d ON d.definition_key=p.definition_key
     WHERE i.container_id=?`).all(containerId);
@@ -69,7 +72,7 @@ export function assertDeckUpdate(db,containerId,changes){
   }
   for(const [key,change] of groupedChanges){
     const current=byKey.get(key);
-    const printing=db.prepare(`SELECT p.definition_key,p.card_name,d.type_line FROM card_printings p
+    const printing=db.prepare(`SELECT p.definition_key,p.card_name,p.alternate_art,d.type_line FROM card_printings p
       JOIN card_definitions d ON d.definition_key=p.definition_key WHERE p.printing_id=?`).get(change.printing_id);
     if(!printing)throw new Error(`Unknown printing: ${change.printing_id}`);
     const quantity=change.mode==='set'?change.quantity:(current?.current_quantity||0)+change.quantity;
