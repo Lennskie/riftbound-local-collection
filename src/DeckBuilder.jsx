@@ -151,7 +151,7 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
   const returnCard=async item=>{
     await runAction(async()=>{
       await api(`/api/deck-builder/decks/${encodeURIComponent(currentDeck.deck_id)}/cards/${encodeURIComponent(item.item_id)}/return`,{method:'POST'});
-      setNotice(`Returned ${item.card_name} to ${item.container_name||'its original location'} in the deck record.`);
+      setNotice(`Marked ${item.card_name} as returned to ${item.container_name||'its original location'}.`);
     });
   };
 
@@ -376,9 +376,9 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
       {mode==='restoreDeck'&&currentDeck&&<section className="glass space-y-4 rounded-xl p-4">
         <div>
           <h2 className="font-semibold">Return these cards to their original locations</h2>
-          <p className="mt-1 text-sm text-slate-600">Put each card back in the listed container and zone first. Confirming below releases this deck’s reservations; it does not change inventory quantities.</p>
+          <p className="mt-1 text-sm text-slate-600">Put each card back in the listed container and zone, then mark it returned individually. After all cards are returned, confirm below to close the deck and release its remaining reservations; inventory quantities are not changed.</p>
         </div>
-        {!activeCards.length?<p className="text-sm text-slate-500">This deck has no outstanding cards to return.</p>:<div className="space-y-2">
+        {!activeCards.length?<p className="text-sm text-slate-500">All cards have been marked returned.</p>:<div className="space-y-2">
           {activeCards.map(item=><article key={item.item_id} className="flex items-center gap-3 border border-slate-700 p-3">
             {item.image_url&&<img src={item.image_url} alt="" className="h-16 w-12 object-cover"/>}
             <div className="min-w-0 flex-1">
@@ -386,9 +386,10 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
               <div className="text-sm text-slate-600">Return to <strong>{item.container_name||'original container (no longer available)'}</strong> · {item.zone} · {item.finish}</div>
               <div className="text-xs text-slate-500">{item.set_code} #{item.collector_num}</div>
             </div>
+            <button type="button" disabled={busy} onClick={()=>returnCard(item)} className="shrink-0 rounded-lg border border-emerald-800 px-3 py-2 text-sm text-emerald-900 disabled:opacity-50">I returned this card</button>
           </article>)}
         </div>}
-        <button type="button" disabled={busy} onClick={()=>restoreDeck(currentDeck)} className="rounded-lg border border-emerald-800 px-4 py-2 font-semibold text-emerald-900">{busy?'Restoring…':'I returned these cards — restore deck'}</button>
+        <button type="button" disabled={busy||activeCards.length>0} onClick={()=>restoreDeck(currentDeck)} className="rounded-lg border border-emerald-800 px-4 py-2 font-semibold text-emerald-900 disabled:opacity-50">{busy?'Restoring…':'Complete deck restore'}</button>
       </section>}
       {!currentDeck&&mode!=='deckBuilder'&&<div role="alert" className="rounded-lg border border-amber-800 bg-amber-50 p-3 text-sm font-semibold text-amber-900">This deck is not active or could not be found.</div>}
     </>}
