@@ -7,7 +7,7 @@ function parseDomains(domains){
 export function listDeckBuilderCollection(db){
   return db.prepare(`SELECT i.container_id,c.name container_name,c.type container_type,
       i.printing_id,i.finish,i.zone,i.current_quantity,
-      p.card_name,p.definition_key,p.set_code,p.set_label,p.collector_num,p.image_url,
+      p.card_name,p.definition_key,p.set_code,p.set_label,p.collector_num,p.image_url,p.alternate_art,
       d.type_line,d.domains,COALESCE(reserved.quantity,0) reserved_quantity
     FROM inventory i
     JOIN containers c ON c.container_id=i.container_id
@@ -36,7 +36,7 @@ export function listDeckBuilderDecks(db){
     ORDER BY bd.updated_at DESC,bd.created_at DESC`).all();
   const cards=db.prepare(`SELECT bc.item_id,bc.deck_id,bc.container_id,c.name container_name,
       bc.printing_id,bc.finish,bc.zone,bc.returned,bc.taken_at,
-      bc.import_id,p.card_name,p.definition_key,p.set_code,p.set_label,p.collector_num,p.image_url
+      bc.import_id,p.card_name,p.definition_key,p.set_code,p.set_label,p.collector_num,p.image_url,p.alternate_art
     FROM deck_builder_cards bc
     LEFT JOIN containers c ON c.container_id=bc.container_id
     JOIN card_printings p ON p.printing_id=bc.printing_id

@@ -38,15 +38,18 @@ export function resolveRiftatlas(db,text){
   const parsed=parseRiftatlas(text);
   const lookup=db.prepare(`SELECT d.definition_key,d.card_name,d.type_line,d.domains,
       (SELECT p.printing_id FROM card_printings p WHERE p.definition_key=d.definition_key AND p.is_active=1
-       ORDER BY p.set_code,p.collector_num,p.printing_id LIMIT 1) printing_id
+        AND p.alternate_art=? ORDER BY p.set_code,p.collector_num,p.printing_id LIMIT 1) printing_id,
+      (SELECT p.alternate_art FROM card_printings p WHERE p.definition_key=d.definition_key AND p.is_active=1
+        AND p.alternate_art=? ORDER BY p.set_code,p.collector_num,p.printing_id LIMIT 1) alternate_art
     FROM card_definitions d WHERE d.definition_key=?`);
   const missing=[];
   const grouped=new Map();
   for(const entry of parsed.entries){
-    const {definition_key}=normalizeDefinition(entry.card_name);
-    const card=lookup.get(definition_key);
+    const {definition_key,variant_label}=normalizeDefinition(entry.card_name);
+    const alternateArt=/alternate\s*art/i.test(variant_label||'')?1:0;
+    const card=lookup.get(alternateArt,alternateArt,definition_key);
     if(!card?.printing_id){missing.push({section:entry.section,card_name:entry.card_name,quantity:entry.quantity});continue}
-    const key=`${card.definition_key}\0${entry.zone}`;
+    const key=`${card.definition_key}\0${card.alternate_art}\0${entry.zone}`;
     const existing=grouped.get(key);
     if(existing)existing.quantity+=entry.quantity;
     else grouped.set(key,{...card,quantity:entry.quantity,zone:entry.zone,sections:[entry.section]});

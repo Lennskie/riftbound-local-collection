@@ -13,6 +13,13 @@ function sourceKey(card){
   return `${card.container_id}\0${card.printing_id}\0${card.finish}\0${card.zone}`;
 }
 
+function ownedGroupKey(card){
+  if(String(card.type_line||'').toLowerCase().includes('rune')){
+    return `rune\0${card.definition_key}\0${Number(card.alternate_art)?card.printing_id:'normal'}`;
+  }
+  return sourceKey(card);
+}
+
 export default function DeckBuilder({mode='deckBuilder',deckId=null}){
   const [collection,setCollection]=useState([]);
   const [decks,setDecks]=useState([]);
@@ -74,8 +81,18 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
   const isReservable=card=>!String(card.type_line||'').toLowerCase().includes('legend');
   const available=card=>Math.max(0,Number(card.current_quantity)-Number(card.reserved_quantity||0));
   const activeCards=currentDeck?.cards||[];
-  const ownedRows=collection.filter(card=>isReservable(card)&&isAllowed(card)&&available(card)>0&&
-    `${card.card_name} ${card.container_name} ${card.set_code}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const ownedRows=collection.filter(card=>
+    isReservable(card)&&isAllowed(card)&&available(card)>0
+  );
+  const ownedGroups=[...ownedRows.reduce((groups,card)=>{
+    const identity=ownedGroupKey(card);
+    const group=groups.get(identity)||{identity,card,sources:[]};
+    group.sources.push(card);
+    groups.set(identity,group);
+    return groups;
+  },new Map()).values()].filter(group=>group.sources.some(card=>
+    `${card.card_name} ${card.container_name} ${card.set_code}`.toLowerCase().includes(query.trim().toLowerCase())
+  ));
   const importedRows=preview?.cards||[];
 
   const createDeck=async event=>{
@@ -101,7 +118,7 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
 
   const runAction=async action=>{
     setBusy(true);setError('');setNotice('');
-    try{await action();await load()}
+    try{await action();await load(false)}
     catch(actionError){setError(actionError.message)}
     finally{setBusy(false)}
   };
@@ -155,13 +172,17 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
     const importId=`${card.definition_key}-${card.zone}-${index}`;
     const alreadyTaken=activeCards.filter(item=>item.import_id===importId).length;
     const remaining=Math.max(0,Number(card.quantity)-alreadyTaken);
-    const sources=collection.filter(row=>row.definition_key===card.definition_key&&isAllowed(row)&&available(row)>0);
+    const sources=collection.filter(row=>row.definition_key===card.definition_key&&
+      (!String(card.type_line||'').toLowerCase().includes('rune')||
+        Number(row.alternate_art)===Number(card.alternate_art))&&isAllowed(row)&&available(row)>0);
     const source=sources.find(row=>sourceKey(row)===sourceSelection[importId])||sources[0];
     if(source&&remaining>0)await reserveCard(source,Math.min(remaining,available(source),Number(quantity[importId])||1),importId);
   };
 
   const scannedSources=pendingScan?collection.filter(card=>
     card.definition_key===pendingScan.definition.definition_key&&card.finish===pendingScan.finish&&
+    (!String(pendingScan.definition.type_line||'').toLowerCase().includes('rune')||
+      Number(card.alternate_art)===Number(pendingScan.printing.alternate_art))&&
     isReservable(card)&&isAllowed(card)&&available(card)>0
   ).sort((a,b)=>Number(b.printing_id===pendingScan.printing.printing_id)-Number(a.printing_id===pendingScan.printing.printing_id)):[];
   const selectedScannedSource=scannedSources.find(card=>sourceKey(card)===pendingScanSource)||scannedSources[0];
@@ -233,9 +254,7 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
             <label className="min-w-52 flex-1 text-sm text-slate-600">Deck name
               <input value={nameDraft} onChange={event=>setNameDraft(event.target.value)} onBlur={renameDeck} className="mt-1 w-full rounded-lg border border-slate-700 bg-white px-3 py-2"/>
             </label>
-            <button type="button" disabled={busy||!window.isSecureContext} onClick={()=>setScannerOpen(true)} className="rounded-lg bg-indigo-500 px-4 py-2 disabled:opacity-50">Scan a card to take</button>
           </div>
-          {!window.isSecureContext&&<p className="text-xs font-semibold text-amber-900">Card scanning requires HTTPS or localhost.</p>}
         </section>
 
         {pendingScan&&<section className="glass space-y-3 rounded-xl border border-indigo-300 p-4" aria-live="polite">
@@ -284,7 +303,9 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
               const importId=`${card.definition_key}-${card.zone}-${index}`;
               const rows=collection.filter(row=>row.definition_key===card.definition_key);
               const isLegend=String(card.type_line||'').toLowerCase().includes('legend');
-              const validRows=isLegend?[]:rows.filter(row=>isReservable(row)&&isAllowed(row));
+              const isRune=String(card.type_line||'').toLowerCase().includes('rune');
+              const validRows=isLegend?[]:rows.filter(row=>isReservable(row)&&isAllowed(row)&&
+                (!isRune||Number(row.alternate_art)===Number(card.alternate_art)));
               const owned=validRows.reduce((sum,row)=>sum+Number(row.current_quantity),0);
               const alreadyTaken=activeCards.filter(item=>item.import_id===importId).length;
               const remaining=Math.max(0,Number(card.quantity)-alreadyTaken);
@@ -313,15 +334,32 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
         </section>
 
         <section className="glass space-y-3 rounded-xl p-4">
-          <div><h2 className="font-semibold">Add owned cards</h2><p className="mt-1 text-sm text-slate-500">Only unreserved copies that match this legend are available. Cards remain in their original containers.</p></div>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div><h2 className="font-semibold">Add owned cards</h2><p className="mt-1 text-sm text-slate-500">Only unreserved copies that match this legend are available. Cards remain in their original containers.</p></div>
+            <button type="button" disabled={busy||!window.isSecureContext} onClick={()=>setScannerOpen(true)} className="rounded-lg bg-indigo-500 px-4 py-2 disabled:opacity-50">Scan a card to take</button>
+          </div>
+          {!window.isSecureContext&&<p className="text-xs font-semibold text-amber-900">Card scanning requires HTTPS or localhost.</p>}
           <input aria-label="Search owned cards" value={query} onChange={event=>setQuery(event.target.value)} placeholder="Search cards or containers…" className="w-full rounded-lg border border-slate-700 bg-white px-3 py-2"/>
-          {!ownedRows.length?<p className="text-sm text-slate-500">No available owned cards match this search and legend&apos;s domains.</p>:<div className="max-h-96 space-y-2 overflow-y-auto">
-            {ownedRows.map(card=><article key={sourceKey(card)} className="flex items-center gap-3 border border-slate-700 p-2">
+          {!ownedGroups.length?<p className="text-sm text-slate-500">No available owned cards match this search and legend&apos;s domains.</p>:<div className="max-h-96 space-y-2 overflow-y-auto">
+            {ownedGroups.map(group=>{
+            const {identity,sources,card}=group;
+            const selectionKey=`owned:${identity}`;
+            const selectedSource=sources.find(source=>sourceKey(source)===sourceSelection[selectionKey])||sources[0];
+            return <article key={identity} className="flex items-center gap-3 border border-slate-700 p-2">
               {card.image_url&&<img src={card.image_url} alt="" className="h-16 w-12 object-cover"/>}
-              <div className="min-w-0 flex-1"><div className="truncate font-medium">{card.card_name}</div><div className="text-xs text-slate-500">{card.container_name} · {card.finish} · {card.zone} · {card.set_code} #{card.collector_num} · {available(card)} available</div></div>
-              <label className="text-xs text-slate-600">Qty<input aria-label={`Quantity of ${card.card_name} from ${card.container_name}`} type="number" min="1" max={available(card)} value={quantity[sourceKey(card)]||1} onChange={event=>setQuantity(current=>({...current,[sourceKey(card)]:event.target.value}))} className="mt-1 block w-16 rounded-lg border border-slate-700 bg-white px-2 py-1"/></label>
-              <button type="button" disabled={busy} onClick={()=>reserveCard(card,quantity[sourceKey(card)])} className="rounded-lg bg-indigo-500 px-3 py-2 text-sm">Take</button>
-            </article>)}
+              <div className="min-w-0 flex-1">
+                <div className="truncate font-medium">{card.card_name}</div>
+                {sources.length>1&&<label className="mt-1 block text-xs text-slate-600">Take from
+                  <select aria-label={`Source for ${card.card_name}`} value={sourceKey(selectedSource)} onChange={event=>setSourceSelection(current=>({...current,[selectionKey]:event.target.value}))} className="mt-1 w-full rounded-lg border border-slate-700 bg-white px-2 py-1">
+                    {sources.map(source=><option key={sourceKey(source)} value={sourceKey(source)}>{source.container_name} · {source.finish} · {source.zone} · {source.set_code} #{source.collector_num} ({available(source)} available)</option>)}
+                  </select>
+                </label>}
+                <div className="text-xs text-slate-500">{sources.length===1?`${selectedSource.container_name} · ${selectedSource.finish} · ${selectedSource.zone} · ${selectedSource.set_code} #${selectedSource.collector_num} · `:''}{available(selectedSource)} available from selected source{sources.length>1?` · ${sources.length} sources`:''}</div>
+              </div>
+              <label className="text-xs text-slate-600">Qty<input aria-label={`Quantity of ${card.card_name} from ${selectedSource.container_name}`} type="number" min="1" max={available(selectedSource)} value={quantity[selectionKey]||1} onChange={event=>setQuantity(current=>({...current,[selectionKey]:event.target.value}))} className="mt-1 block w-16 rounded-lg border border-slate-700 bg-white px-2 py-1"/></label>
+              <button type="button" disabled={busy} onClick={()=>reserveCard(selectedSource,quantity[selectionKey])} className="rounded-lg bg-indigo-500 px-3 py-2 text-sm">Take</button>
+              </article>;
+            })}
           </div>}
         </section>
       </section>}
