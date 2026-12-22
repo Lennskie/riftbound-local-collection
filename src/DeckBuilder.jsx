@@ -17,7 +17,7 @@ function ownedGroupKey(card){
   if(String(card.type_line||'').toLowerCase().includes('rune')){
     return `rune\0${card.definition_key}\0${Number(card.alternate_art)?card.printing_id:'normal'}`;
   }
-  return sourceKey(card);
+  return `card\0${card.definition_key}\0${card.finish}`;
 }
 
 export default function DeckBuilder({mode='deckBuilder',deckId=null}){
@@ -34,6 +34,8 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
   const [preview,setPreview]=useState(null);
   const [previewError,setPreviewError]=useState('');
   const [scannerOpen,setScannerOpen]=useState(false);
+  const [mobileTab,setMobileTab]=useState('add');
+  const [importOpen,setImportOpen]=useState(false);
   const [pendingScan,setPendingScan]=useState(null);
   const [pendingScanSource,setPendingScanSource]=useState('');
   const [pendingScanQuantity,setPendingScanQuantity]=useState(1);
@@ -284,25 +286,13 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
           <button type="button" onClick={()=>setPendingScan(null)} className="ml-2 rounded-lg border border-slate-700 px-4 py-2">Cancel</button>
         </section>}
 
-        <section className="glass space-y-3 rounded-xl p-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div><h2 className="font-semibold">Reserved cards</h2><p className="mt-1 text-sm text-slate-500">When changing this deck, mark removed cards returned before taking replacements.</p></div>
-            <span className="text-sm text-slate-500">{activeCards.length} cards reserved</span>
-          </div>
-          <div ref={reservedCardsRef} className="h-48 space-y-2 overflow-y-auto">
-            {!activeCards.length?<p className="text-sm text-slate-500">No cards reserved in this deck yet.</p>:activeCards.map(item=><article key={item.item_id} className="flex items-center gap-3 border border-slate-700 p-2">
-              {item.image_url&&<img src={item.image_url} alt="" className="h-14 w-10 object-cover"/>}
-              <div className="min-w-0 flex-1">
-                <div className="font-medium">{item.card_name}</div>
-                <div className="text-xs text-slate-500">Return to {item.container_name||'original container'} · {item.finish} · {item.zone} · {item.set_code} #{item.collector_num}</div>
-              </div>
-              <button type="button" disabled={busy} onClick={()=>returnCard(item)} className="rounded-lg border border-emerald-800 px-3 py-2 text-sm text-emerald-900">Mark returned</button>
-            </article>)}
-          </div>
-        </section>
-
-        <section className="glass space-y-4 rounded-xl p-4">
-          <div><h2 className="font-semibold">Import a Riftatlas list</h2><p className="mt-1 text-sm text-slate-500">Preview a list, then reserve available owned cards for this deck. Reservations are shared with all other decks.</p></div>
+        <div className="flex gap-2 lg:hidden" role="tablist" aria-label="Deck editor">
+          {[['add','Add cards'],['deck',`Deck (${activeCards.length})`],['import','Import']].map(([tab,label])=><button key={tab} type="button" role="tab" aria-selected={mobileTab===tab} onClick={()=>setMobileTab(tab)} className={`flex-1 rounded-lg px-3 py-2 text-sm ${mobileTab===tab?'bg-indigo-500 text-white':'border border-slate-700'}`}>{label}</button>)}
+        </div>
+        <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_400px]">
+        <div className="min-w-0 space-y-5">
+        <section className={`glass space-y-4 rounded-xl p-4 ${mobileTab==='import'?'':'hidden lg:block'}`}>
+          <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">Import a Riftatlas list</h2><p className="mt-1 text-sm text-slate-500">Preview a list, then reserve available owned cards for this deck.</p></div><button type="button" onClick={()=>setImportOpen(open=>!open)} className="rounded-lg border border-slate-700 px-3 py-2 text-sm">{importOpen?'Hide':'Show'}</button></div>{importOpen&&<>
           <textarea rows="8" aria-label="Riftatlas decklist" className="w-full rounded-lg border border-slate-700 bg-white p-3 font-mono text-sm" placeholder={'Legend:\n1 Example Legend\n\nChampion:\n1 Example Champion\n\nMainDeck:\n3 Example Card\n\nBattlefields:\n1 Example Battlefield\n\nRunes:\n6 Example Rune\n\nSideboard:'} value={riftatlasText} onChange={event=>{setRiftatlasText(event.target.value);setPreview(null)}}/>
           <button disabled={!riftatlasText.trim()||busy} onClick={previewImport} className="rounded-lg bg-indigo-500 px-4 py-2 disabled:opacity-50">Preview Riftatlas list</button>
           {previewError&&<div role="alert" className="text-sm text-red-900">{previewError}</div>}
@@ -341,22 +331,21 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
               </article>;
             })}
           </div>}
-        </section>
-
-        <section className="glass space-y-3 rounded-xl p-4">
+        </>}</section>
+        <section className={`glass space-y-3 rounded-xl p-4 ${mobileTab==='add'?'':'hidden lg:block'}`}>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div><h2 className="font-semibold">Add owned cards</h2><p className="mt-1 text-sm text-slate-500">Only unreserved copies that match this legend are available. Cards remain in their original containers.</p></div>
             <button type="button" disabled={busy||!window.isSecureContext} onClick={()=>setScannerOpen(true)} className="rounded-lg bg-indigo-500 px-4 py-2 disabled:opacity-50">Scan a card to take</button>
           </div>
           {!window.isSecureContext&&<p className="text-xs font-semibold text-amber-900">Card scanning requires HTTPS or localhost.</p>}
           <input aria-label="Search owned cards" value={query} onChange={event=>setQuery(event.target.value)} placeholder="Search cards or containers…" className="w-full rounded-lg border border-slate-700 bg-white px-3 py-2"/>
-          {!ownedGroups.length?<p className="text-sm text-slate-500">No available owned cards match this search and legend&apos;s domains.</p>:<div className="max-h-96 space-y-2 overflow-y-auto">
+          {!ownedGroups.length?<p className="text-sm text-slate-500">No available owned cards match this search and legend&apos;s domains.</p>:<div className="h-[calc(100dvh-21rem)] min-h-80 space-y-2 overflow-y-auto lg:h-[calc(100dvh-17.5rem)]">
             {ownedGroups.map(group=>{
             const {identity,sources,card}=group;
             const selectionKey=`owned:${identity}`;
             const selectedSource=sources.find(source=>sourceKey(source)===sourceSelection[selectionKey])||sources[0];
             return <article key={identity} className="flex items-center gap-3 border border-slate-700 p-2">
-              {card.image_url&&<img src={card.image_url} alt="" className="h-16 w-12 object-cover"/>}
+              {card.image_url&&<img src={card.image_url} alt="" className="h-12 w-9 shrink-0 object-cover"/>}
               <div className="min-w-0 flex-1">
                 <div className="truncate font-medium">{card.card_name}</div>
                 {sources.length>1&&<label className="mt-1 block text-xs text-slate-600">Take from
@@ -372,6 +361,25 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
             })}
           </div>}
         </section>
+        </div>
+        <section className={`glass space-y-3 rounded-xl p-4 lg:sticky lg:top-24 lg:flex lg:h-[calc(100dvh-7rem)] lg:flex-col ${mobileTab==='deck'?'':'hidden lg:flex'}`}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div><h2 className="font-semibold">Reserved cards</h2><p className="mt-1 text-sm text-slate-500">When changing this deck, mark removed cards returned before taking replacements.</p></div>
+            <span className="text-sm text-slate-500">{activeCards.length} cards reserved</span>
+          </div>
+          <div ref={reservedCardsRef} className="h-[calc(100dvh-23rem)] min-h-64 space-y-2 overflow-y-auto lg:h-auto lg:min-h-0 lg:flex-1">
+            {!activeCards.length?<p className="text-sm text-slate-500">No cards reserved in this deck yet.</p>:activeCards.map(item=><article key={item.item_id} className="flex items-center gap-3 border border-slate-700 p-2">
+              {item.image_url&&<img src={item.image_url} alt="" className="h-14 w-10 object-cover"/>}
+              <div className="min-w-0 flex-1">
+                <div className="font-medium">{item.card_name}</div>
+                <div className="text-xs text-slate-500">Return to {item.container_name||'original container'} · {item.finish} · {item.zone} · {item.set_code} #{item.collector_num}</div>
+              </div>
+              <button type="button" disabled={busy} onClick={()=>returnCard(item)} className="rounded-lg border border-emerald-800 px-3 py-2 text-sm text-emerald-900">Mark returned</button>
+            </article>)}
+          </div>
+        </section>
+
+        </div>
       </section>}
       {mode==='restoreDeck'&&currentDeck&&<section className="glass space-y-4 rounded-xl p-4">
         <div>
