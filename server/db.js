@@ -56,6 +56,7 @@ export function openDb(filename){
       item_id TEXT PRIMARY KEY, deck_id TEXT NOT NULL, container_id TEXT,
       printing_id TEXT NOT NULL, finish TEXT NOT NULL CHECK(finish IN ('normal','foil')),
       zone TEXT NOT NULL CHECK(zone IN ('main','sideboard')), import_id TEXT,
+      deck_zone TEXT NOT NULL DEFAULT 'main' CHECK(deck_zone IN ('main','sideboard')),
       returned INTEGER NOT NULL DEFAULT 0 CHECK(returned IN (0,1)),
       taken_at TEXT NOT NULL DEFAULT (datetime('now')),
       FOREIGN KEY(deck_id) REFERENCES deck_builder_decks(deck_id) ON DELETE CASCADE,
@@ -99,6 +100,9 @@ export function openDb(filename){
   const deckBuilderCardColumns=db.prepare('PRAGMA table_info(deck_builder_cards)').all();
   if(deckBuilderCardColumns.length&&!deckBuilderCardColumns.some(column=>column.name==='import_id')){
     db.exec('ALTER TABLE deck_builder_cards ADD COLUMN import_id TEXT');
+  }
+  if(deckBuilderCardColumns.length&&!deckBuilderCardColumns.some(column=>column.name==='deck_zone')){
+    db.exec("ALTER TABLE deck_builder_cards ADD COLUMN deck_zone TEXT NOT NULL DEFAULT 'main' CHECK(deck_zone IN ('main','sideboard'))");
   }
   db.exec(`UPDATE deck_builder_cards SET returned=1
     WHERE returned=0 AND printing_id IN (

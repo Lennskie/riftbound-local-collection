@@ -35,7 +35,7 @@ export function listDeckBuilderDecks(db){
     GROUP BY bd.deck_id
     ORDER BY bd.updated_at DESC,bd.created_at DESC`).all();
   const cards=db.prepare(`SELECT bc.item_id,bc.deck_id,bc.container_id,c.name container_name,
-      bc.printing_id,bc.finish,bc.zone,bc.returned,bc.taken_at,
+      bc.printing_id,bc.finish,bc.zone,bc.deck_zone,bc.returned,bc.taken_at,
       bc.import_id,p.card_name,p.definition_key,p.set_code,p.set_label,p.collector_num,p.image_url,p.alternate_art,d.type_line
     FROM deck_builder_cards bc
     LEFT JOIN containers c ON c.container_id=bc.container_id
@@ -82,10 +82,11 @@ export function renameDeckBuilderDeck(db,deckId,name){
   if(!result.changes)throw new Error('Active deck not found');
 }
 
-export function takeDeckBuilderCard(db,deckId,{container_id,printing_id,finish='normal',zone='main',quantity=1,import_id=null}){
+export function takeDeckBuilderCard(db,deckId,{container_id,printing_id,finish='normal',zone='main',deck_zone='main',quantity=1,import_id=null}){
   const count=Number(quantity);
   if(!container_id||!printing_id||!['normal','foil'].includes(finish)||
-    !['main','sideboard'].includes(zone)||!Number.isSafeInteger(count)||count<=0){
+    !['main','sideboard'].includes(zone)||!['main','sideboard'].includes(deck_zone)||
+    !Number.isSafeInteger(count)||count<=0){
     throw new Error('A source, printing, valid finish and zone, and positive integer quantity are required');
   }
   const take=db.transaction(()=>{
@@ -103,8 +104,19 @@ export function takeDeckBuilderCard(db,deckId,{container_id,printing_id,finish='
     }
     const legendDomains=parseDomains(deck.legend_domains);
     const cardDomains=parseDomains(source.domains);
-    const isBattlefield=String(source.type_line||'').toLowerCase().includes('battlefield');
-    if(isBattlefield){
+    const typeLine=String(source.type_line||'').toLowerCase();
+    const isBattlefield=typeLine.includes('battlefield');
+    if(deck_zone==='sideboard'){
+      if(isBattlefield||typeLine.includes('rune')){
+        throw new Error('Battlefields and runes cannot go in the sideboard');
+      }
+      if(!legendDomains.length||cardDomains.length&&!cardDomains.every(domain=>legendDomains.includes(domain))){
+        throw new Error('This card is not allowed in the selected legend’s domains');
+      }
+      const sideboard=db.prepare(`SELECT COUNT(*) quantity FROM deck_builder_cards
+        WHERE deck_id=? AND returned=0 AND deck_zone='sideboard'`).get(deckId).quantity;
+      if(sideboard+count>10)throw new Error('A deck can have at most 10 sideboard cards');
+    }else if(isBattlefield){
       const battlefields=db.prepare(`SELECT COUNT(*) quantity FROM deck_builder_cards bc
         JOIN card_printings p ON p.printing_id=bc.printing_id
         JOIN card_definitions d ON d.definition_key=p.definition_key
@@ -119,8 +131,8 @@ export function takeDeckBuilderCard(db,deckId,{container_id,printing_id,finish='
         AND bc.printing_id=? AND bc.finish=? AND bc.zone=?`).get(container_id,printing_id,finish,zone).quantity;
     if(source.current_quantity-reserved<count)throw new Error('Not enough unreserved copies remain in this source');
     const insert=db.prepare(`INSERT INTO deck_builder_cards
-      (item_id,deck_id,container_id,printing_id,finish,zone,import_id) VALUES(?,?,?,?,?,?,?)`);
-    for(let i=0;i<count;i++)insert.run(randomUUID(),deckId,container_id,printing_id,finish,zone,import_id);
+      (item_id,deck_id,container_id,printing_id,finish,zone,import_id,deck_zone) VALUES(?,?,?,?,?,?,?,?)`);
+    for(let i=0;i<count;i++)insert.run(randomUUID(),deckId,container_id,printing_id,finish,zone,import_id,deck_zone);
     db.prepare("UPDATE deck_builder_decks SET updated_at=datetime('now') WHERE deck_id=?").run(deckId);
   });
   take();

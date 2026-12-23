@@ -1,6 +1,7 @@
 import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import CardScanner from './scanner/CardScanner.jsx';
 import {NavLink,navigate,ROUTES} from './router.js';
+import {championCandidates,formatRiftatlasDeck} from './deck-export.js';
 
 async function api(path,options={}){
   const response=await fetch(path,{...options,cache:'no-store',headers:{'Content-Type':'application/json',...(options.headers||{})}});
@@ -36,6 +37,10 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
   const [scannerOpen,setScannerOpen]=useState(false);
   const [mobileTab,setMobileTab]=useState('add');
   const [importOpen,setImportOpen]=useState(false);
+  const [exportOpen,setExportOpen]=useState(false);
+  const [exportChampion,setExportChampion]=useState('');
+  const [exportText,setExportText]=useState(null);
+  const [takeTarget,setTakeTarget]=useState('main');
   const [pendingScan,setPendingScan]=useState(null);
   const [pendingScanSource,setPendingScanSource]=useState('');
   const [pendingScanQuantity,setPendingScanQuantity]=useState(1);
@@ -76,7 +81,7 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
   const availableLegends=legends.filter(card=>!activeLegendKeys.has(card.definition_key));
   const currentDeck=deckDetails||decks.find(deck=>deck.deck_id===deckId)||null;
   useEffect(()=>{
-    if(currentDeck)setNameDraft(currentDeck.name);
+    if(currentDeck){setNameDraft(currentDeck.name);setExportChampion('');setExportText(null)}
   },[currentDeck?.deck_id,currentDeck?.name]);
   const legend=legends.find(card=>card.definition_key===currentDeck?.legend_key)||null;
   const allowedDomains=currentDeck?.legend_domains||[];
@@ -95,8 +100,10 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
     if(activeCards.length>previousReservedCount.current&&list)list.scrollTop=list.scrollHeight;
     previousReservedCount.current=activeCards.length;
   },[activeCards.length]);
+  const isRune=card=>String(card.type_line||'').toLowerCase().includes('rune');
   const ownedRows=collection.filter(card=>
-    isReservable(card)&&isAllowed(card)&&available(card)>0
+    isReservable(card)&&isAllowed(card)&&available(card)>0&&
+    (takeTarget==='main'||(!isBattlefield(card)&&!isRune(card)))
   );
   const ownedGroups=[...ownedRows.reduce((groups,card)=>{
     const identity=ownedGroupKey(card);
@@ -138,21 +145,24 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
   };
 
   const battlefieldCount=activeCards.filter(isBattlefield).length;
-  const reserveCard=async(card,count=1,importId=null)=>{
+  const sideboardCount=activeCards.filter(card=>card.deck_zone==='sideboard').length;
+  const reserveCard=async(card,count=1,importId=null,deckZone=takeTarget)=>{
     if(!currentDeck)return;
+    if(deckZone==='sideboard'&&(isBattlefield(card)||isRune(card))){setError('Battlefields and runes cannot go in the sideboard.');return;}
+    if(deckZone==='sideboard'&&sideboardCount>=10){setError('A deck can have at most 10 sideboard cards. Mark one returned before taking another.');return;}
     if(isBattlefield(card)&&battlefieldCount>=3){setError('A deck can have at most 3 battlefields. Mark one returned before taking another.');return;}
     const reserved=Math.min(available(card),Math.max(1,Math.floor(Number(count)||1)),
-      isBattlefield(card)?3-battlefieldCount:Number.MAX_SAFE_INTEGER);
+      isBattlefield(card)?3-battlefieldCount:deckZone==='sideboard'?10-sideboardCount:Number.MAX_SAFE_INTEGER);
     if(!reserved)return;
     await runAction(async()=>{
       await api(`/api/deck-builder/decks/${encodeURIComponent(currentDeck.deck_id)}/cards`,{
         method:'POST',
         body:JSON.stringify({
           container_id:card.container_id,printing_id:card.printing_id,
-          finish:card.finish,zone:card.zone,quantity:reserved,import_id:importId
+          finish:card.finish,zone:card.zone,deck_zone:deckZone,quantity:reserved,import_id:importId
         })
       });
-      setNotice(`Reserved ${reserved} × ${card.card_name} for ${currentDeck.name}. Collection inventory is unchanged.`);
+      setNotice(`Reserved ${reserved} × ${card.card_name} for ${currentDeck.name}${deckZone==='sideboard'?' sideboard':''}. Collection inventory is unchanged.`);
     });
   };
 
@@ -185,6 +195,22 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
     }catch(importError){setPreviewError(importError.message)}
   };
 
+  const exportCandidates=currentDeck?championCandidates(currentDeck):[];
+  const selectedChampion=exportCandidates.includes(exportChampion)?exportChampion:(exportCandidates[0]||'');
+  const generateExport=()=>{
+    if(!currentDeck)return;
+    setExportText(formatRiftatlasDeck(currentDeck,selectedChampion));
+  };
+  const copyExport=async()=>{
+    if(exportText==null)return;
+    try{
+      await navigator.clipboard.writeText(exportText);
+      setNotice('Riftatlas list copied to clipboard.');
+    }catch{
+      setError('Copy failed — select the export text and copy it manually.');
+    }
+  };
+
   const takeImported=async(card,index)=>{
     const importId=`${card.definition_key}-${card.zone}-${index}`;
     const alreadyTaken=activeCards.filter(item=>item.import_id===importId).length;
@@ -193,7 +219,7 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
       (!String(card.type_line||'').toLowerCase().includes('rune')||
         Number(row.alternate_art)===Number(card.alternate_art))&&isAllowed(row)&&available(row)>0);
     const source=sources.find(row=>sourceKey(row)===sourceSelection[importId])||sources[0];
-    if(source&&remaining>0)await reserveCard(source,Math.min(remaining,available(source),Number(quantity[importId])||1),importId);
+    if(source&&remaining>0)await reserveCard(source,Math.min(remaining,available(source),Number(quantity[importId])||1),importId,card.zone==='sideboard'?'sideboard':'main');
   };
 
   const scannedSources=pendingScan?collection.filter(card=>
@@ -293,10 +319,23 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
         </section>}
 
         <div className="flex gap-2 lg:hidden" role="tablist" aria-label="Deck editor">
-          {[['add','Add cards'],['deck',`Deck (${activeCards.length})`],['import','Import']].map(([tab,label])=><button key={tab} type="button" role="tab" aria-selected={mobileTab===tab} onClick={()=>setMobileTab(tab)} className={`flex-1 rounded-lg px-3 py-2 text-sm ${mobileTab===tab?'bg-indigo-500 text-white':'border border-slate-700'}`}>{label}</button>)}
+          {[['add','Add cards'],['deck',`Deck (${activeCards.length})`],['import','Import/Export']].map(([tab,label])=><button key={tab} type="button" role="tab" aria-selected={mobileTab===tab} onClick={()=>setMobileTab(tab)} className={`flex-1 rounded-lg px-3 py-2 text-sm ${mobileTab===tab?'bg-indigo-500 text-white':'border border-slate-700'}`}>{label}</button>)}
         </div>
         <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_400px]">
         <div className="min-w-0 space-y-5">
+        <section className={`glass space-y-4 rounded-xl p-4 ${mobileTab==='import'?'':'hidden lg:block'}`}>
+          <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">Export to Riftatlas</h2><p className="mt-1 text-sm text-slate-500">Generate a Riftatlas list for this deck. Runes default to 6/6 across the legend&apos;s domains unless runes are reserved.</p></div><button type="button" onClick={()=>setExportOpen(open=>!open)} className="rounded-lg border border-slate-700 px-3 py-2 text-sm">{exportOpen?'Hide':'Show'}</button></div>{exportOpen&&<>
+          {exportCandidates.length>1&&<label className="block text-sm text-slate-600">Champion
+            <select value={selectedChampion} onChange={event=>{setExportChampion(event.target.value);setExportText(null)}} className="mt-1 w-full rounded-lg border border-slate-700 bg-white px-3 py-2">
+              {exportCandidates.map(name=><option key={name} value={name}>{name}</option>)}
+            </select>
+          </label>}
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={busy} onClick={generateExport} className="rounded-lg bg-indigo-500 px-4 py-2 disabled:opacity-50">Generate Riftatlas list</button>
+            <button type="button" disabled={exportText==null} onClick={copyExport} className="rounded-lg border border-slate-700 px-4 py-2 disabled:opacity-50">Copy to clipboard</button>
+          </div>
+          {exportText!=null&&<textarea rows="14" aria-label="Riftatlas export" className="w-full rounded-lg border border-slate-700 bg-white p-3 font-mono text-sm" value={exportText} onChange={event=>setExportText(event.target.value)}/>}
+        </>}</section>
         <section className={`glass space-y-4 rounded-xl p-4 ${mobileTab==='import'?'':'hidden lg:block'}`}>
           <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">Import a Riftatlas list</h2><p className="mt-1 text-sm text-slate-500">Preview a list, then reserve available owned cards for this deck.</p></div><button type="button" onClick={()=>setImportOpen(open=>!open)} className="rounded-lg border border-slate-700 px-3 py-2 text-sm">{importOpen?'Hide':'Show'}</button></div>{importOpen&&<>
           <textarea rows="8" aria-label="Riftatlas decklist" className="w-full rounded-lg border border-slate-700 bg-white p-3 font-mono text-sm" placeholder={'Legend:\n1 Example Legend\n\nChampion:\n1 Example Champion\n\nMainDeck:\n3 Example Card\n\nBattlefields:\n1 Example Battlefield\n\nRunes:\n6 Example Rune\n\nSideboard:'} value={riftatlasText} onChange={event=>{setRiftatlasText(event.target.value);setPreview(null)}}/>
@@ -344,6 +383,9 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
             <button type="button" disabled={busy||!window.isSecureContext} onClick={()=>setScannerOpen(true)} className="rounded-lg bg-indigo-500 px-4 py-2 disabled:opacity-50">Scan a card to take</button>
           </div>
           {!window.isSecureContext&&<p className="text-xs font-semibold text-amber-900">Card scanning requires HTTPS or localhost.</p>}
+          <div className="flex gap-2" role="tablist" aria-label="Take cards into">
+            {[['main','Main deck'],['sideboard',`Sideboard (${sideboardCount}/10)`]].map(([target,label])=><button key={target} type="button" role="tab" aria-selected={takeTarget===target} onClick={()=>setTakeTarget(target)} className={`rounded-lg px-3 py-2 text-sm ${takeTarget===target?'bg-indigo-500 text-white':'border border-slate-700'}`}>{label}</button>)}
+          </div>
           <input aria-label="Search owned cards" value={query} onChange={event=>setQuery(event.target.value)} placeholder="Search cards or containers…" className="w-full rounded-lg border border-slate-700 bg-white px-3 py-2"/>
           {!ownedGroups.length?<p className="text-sm text-slate-500">No available owned cards match this search and legend&apos;s domains.</p>:<div className="h-[calc(100dvh-21rem)] min-h-80 space-y-2 overflow-y-auto lg:h-[calc(100dvh-17.5rem)]">
             {ownedGroups.map(group=>{
@@ -371,14 +413,14 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
         <section className={`glass space-y-3 rounded-xl p-4 lg:sticky lg:top-24 lg:flex lg:h-[calc(100dvh-7rem)] lg:flex-col ${mobileTab==='deck'?'':'hidden lg:flex'}`}>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div><h2 className="font-semibold">Reserved cards</h2><p className="mt-1 text-sm text-slate-500">When changing this deck, mark removed cards returned before taking replacements.</p></div>
-            <span className="text-sm text-slate-500">{activeCards.length} cards reserved · Battlefields {battlefieldCount}/3</span>
+            <span className="text-sm text-slate-500">{activeCards.length} cards reserved · Battlefields {battlefieldCount}/3 · Sideboard {sideboardCount}/10</span>
           </div>
           <div ref={reservedCardsRef} className="h-[calc(100dvh-23rem)] min-h-64 space-y-2 overflow-y-auto lg:h-auto lg:min-h-0 lg:flex-1">
             {!activeCards.length?<p className="text-sm text-slate-500">No cards reserved in this deck yet.</p>:activeCards.map(item=><article key={item.item_id} className="flex items-center gap-3 border border-slate-700 p-2">
               {item.image_url&&<img src={item.image_url} alt="" className="h-14 w-10 object-cover"/>}
               <div className="min-w-0 flex-1">
                 <div className="font-medium">{item.card_name}</div>
-                <div className="text-xs text-slate-500">Return to {item.container_name||'original container'} · {item.finish} · {item.zone} · {item.set_code} #{item.collector_num}</div>
+                <div className="text-xs text-slate-500">Return to {item.container_name||'original container'} · {item.finish} · {item.zone} · {item.set_code} #{item.collector_num}{item.deck_zone==='sideboard'?' · Sideboard':''}</div>
               </div>
               <button type="button" disabled={busy} onClick={()=>returnCard(item)} className="rounded-lg border border-emerald-800 px-3 py-2 text-sm text-emerald-900">Mark returned</button>
             </article>)}
