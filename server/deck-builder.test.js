@@ -182,3 +182,48 @@ test('deck builder allows at most 3 colorless battlefields regardless of legend 
     db.close();fs.rmSync(directory,{recursive:true,force:true});
   }
 });
+
+test('deck builder sideboard holds at most 10 main-deck-type cards in legend domains',()=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'deck-builder-sideboard-test-'));
+  const db=openDb(path.join(directory,'test.db'));
+  try{
+    const insertDefinition=db.prepare('INSERT INTO card_definitions(definition_key,card_name,type_line,domains) VALUES(?,?,?,?)');
+    insertDefinition.run('test legend','Test Legend','Legend',JSON.stringify(['Order','Mind']));
+    insertDefinition.run('test unit','Test Unit','Unit',JSON.stringify(['Order']));
+    insertDefinition.run('off domain unit','Off Domain Unit','Unit',JSON.stringify(['Fury']));
+    insertDefinition.run('test battlefield','Test Battlefield','Battlefield',JSON.stringify(['Colorless']));
+    insertDefinition.run('order rune','Order Rune','Rune',JSON.stringify(['Order']));
+    const insertPrinting=db.prepare('INSERT INTO card_printings(printing_id,definition_key,card_name,set_code,collector_num,synced_at) VALUES(?,?,?,?,?,?)');
+    insertPrinting.run('legend-printing','test legend','Test Legend','TST',1,'test');
+    insertPrinting.run('unit-printing','test unit','Test Unit','TST',2,'test');
+    insertPrinting.run('off-printing','off domain unit','Off Domain Unit','TST',3,'test');
+    insertPrinting.run('battlefield-printing','test battlefield','Test Battlefield','TST',4,'test');
+    insertPrinting.run('rune-printing','order rune','Order Rune','TST',5,'test');
+    db.prepare('INSERT INTO containers(container_id,name,type) VALUES(?,?,?)').run('box-a','Box A','bulk');
+    const insertInventory=db.prepare('INSERT INTO inventory(container_id,printing_id,finish,zone,current_quantity) VALUES(?,?,?,?,?)');
+    insertInventory.run('box-a','legend-printing','normal','main',1);
+    insertInventory.run('box-a','unit-printing','normal','main',15);
+    insertInventory.run('box-a','off-printing','normal','main',1);
+    insertInventory.run('box-a','battlefield-printing','normal','main',1);
+    insertInventory.run('box-a','rune-printing','normal','main',1);
+
+    const deck=createDeckBuilderDeck(db,{name:'Sideboard deck',legend_key:'test legend'});
+    const source=printing_id=>({container_id:'box-a',printing_id,finish:'normal',zone:'main',deck_zone:'sideboard'});
+    assert.throws(()=>takeDeckBuilderCard(db,deck,{...source('battlefield-printing'),quantity:1}),/cannot go in the sideboard/);
+    assert.throws(()=>takeDeckBuilderCard(db,deck,{...source('rune-printing'),quantity:1}),/cannot go in the sideboard/);
+    assert.throws(()=>takeDeckBuilderCard(db,deck,{...source('off-printing'),quantity:1}),/not allowed in the selected legend/);
+    assert.throws(()=>takeDeckBuilderCard(db,deck,{...source('unit-printing'),quantity:11}),/at most 10 sideboard cards/);
+    takeDeckBuilderCard(db,deck,{...source('unit-printing'),quantity:10});
+    assert.throws(()=>takeDeckBuilderCard(db,deck,{...source('unit-printing'),quantity:1}),/at most 10 sideboard cards/);
+    const cards=getDeckBuilderDeck(db,deck).cards;
+    assert.equal(cards.length,10);
+    assert.ok(cards.every(card=>card.deck_zone==='sideboard'));
+    // Main deck still takes the same card, and returning a sideboard card frees a slot.
+    takeDeckBuilderCard(db,deck,{container_id:'box-a',printing_id:'unit-printing',finish:'normal',zone:'main',quantity:1});
+    returnDeckBuilderCard(db,deck,cards[0].item_id);
+    takeDeckBuilderCard(db,deck,{...source('unit-printing'),quantity:1});
+    assert.equal(getDeckBuilderDeck(db,deck).cards.filter(card=>card.deck_zone==='sideboard').length,10);
+  }finally{
+    db.close();fs.rmSync(directory,{recursive:true,force:true});
+  }
+});
