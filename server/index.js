@@ -11,7 +11,7 @@ import {fetchCatalog,syncCatalog} from './catalog.js';
 import {summarizeDeck} from './deck-rules.js';
 import {
   createDeckBuilderDeck,getDeckBuilderDeck,listDeckBuilderCollection,listDeckBuilderDecks,
-  renameDeckBuilderDeck,restoreDeckBuilderDeck,returnDeckBuilderCard,takeDeckBuilderCard
+  moveDeckBuilderCard,renameDeckBuilderDeck,restoreDeckBuilderDeck,returnDeckBuilderCard,takeDeckBuilderCard
 } from './deck-builder.js';
 import {importRiftatlasDeck,previewRiftatlasImport,resolveRiftatlas} from './riftatlas.js';
 import {addInventoryBulk,changeInventoryFinish,deleteInventoryEntry,setInventoryQuantity,transferInventory} from './inventory.js';
@@ -38,6 +38,7 @@ app.post('/api/deck-builder/decks',(req,res)=>{try{const deck_id=createDeckBuild
 app.put('/api/deck-builder/decks/:deckId',(req,res)=>{try{renameDeckBuilderDeck(db,req.params.deckId,req.body?.name);res.json({ok:true})}catch(e){res.status(400).json({error:e.message})}});
 app.post('/api/deck-builder/decks/:deckId/cards',(req,res)=>{try{takeDeckBuilderCard(db,req.params.deckId,req.body||{});res.status(201).json({ok:true})}catch(e){res.status(400).json({error:e.message})}});
 app.post('/api/deck-builder/decks/:deckId/cards/:itemId/return',(req,res)=>{try{returnDeckBuilderCard(db,req.params.deckId,req.params.itemId);res.json({ok:true})}catch(e){res.status(400).json({error:e.message})}});
+app.post('/api/deck-builder/decks/:deckId/cards/:itemId/move',(req,res)=>{try{moveDeckBuilderCard(db,req.params.deckId,req.params.itemId,req.body?.deck_zone);res.json({ok:true})}catch(e){res.status(400).json({error:e.message})}});
 app.post('/api/deck-builder/decks/:deckId/restore',(req,res)=>{try{restoreDeckBuilderDeck(db,req.params.deckId);res.json({ok:true})}catch(e){res.status(400).json({error:e.message})}});
 app.post('/api/deck-builder/riftatlas/preview',(req,res)=>{try{res.json(resolveRiftatlas(db,req.body?.text||''))}catch(e){res.status(400).json({error:e.message})}});
 app.get('/api/search',(req,res)=>{const q=String(req.query.q||'').trim();if(!q)return res.json({results:[]});const rows=db.prepare(`SELECT p.printing_id,p.card_name,p.variant_label,p.set_code,p.set_label,p.collector_num,p.image_url,i.container_id,i.finish,i.zone,i.current_quantity,c.name container_name,c.type container_type FROM card_printings p JOIN inventory i ON i.printing_id=p.printing_id JOIN containers c ON c.container_id=i.container_id WHERE p.is_active=1 AND i.current_quantity>0 AND c.container_id IS NOT NULL AND (p.card_name LIKE '%'||?||'%' OR p.definition_key LIKE '%'||?||'%') ORDER BY p.card_name,p.set_code,p.collector_num LIMIT 100`).all(q,q);res.json({results:rows})});

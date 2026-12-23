@@ -173,6 +173,18 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
     });
   };
 
+  const moveCard=async item=>{
+    const target=item.deck_zone==='sideboard'?'main':'sideboard';
+    if(target==='sideboard'&&(isBattlefield(item)||isRune(item))){setError('Battlefields and runes cannot go in the sideboard.');return;}
+    if(target==='sideboard'&&sideboardCount>=10){setError('A deck can have at most 10 sideboard cards. Move one to the main deck or mark one returned first.');return;}
+    await runAction(async()=>{
+      await api(`/api/deck-builder/decks/${encodeURIComponent(currentDeck.deck_id)}/cards/${encodeURIComponent(item.item_id)}/move`,{
+        method:'POST',body:JSON.stringify({deck_zone:target})
+      });
+      setNotice(`Moved ${item.card_name} to the ${target==='sideboard'?'sideboard':'main deck'}.`);
+    });
+  };
+
   const restoreDeck=async deck=>{
     setBusy(true);setError('');setNotice('');
     try{
@@ -422,7 +434,10 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
                 <div className="font-medium">{item.card_name}</div>
                 <div className="text-xs text-slate-500">Return to {item.container_name||'original container'} · {item.finish} · {item.zone} · {item.set_code} #{item.collector_num}{item.deck_zone==='sideboard'?' · Sideboard':''}</div>
               </div>
-              <button type="button" disabled={busy} onClick={()=>returnCard(item)} className="rounded-lg border border-emerald-800 px-3 py-2 text-sm text-emerald-900">Mark returned</button>
+              <div className="flex shrink-0 flex-col gap-2">
+                <button type="button" disabled={busy} onClick={()=>moveCard(item)} className="rounded-lg border border-indigo-800 px-3 py-2 text-sm text-indigo-900">{item.deck_zone==='sideboard'?'Move to main':'Move to sideboard'}</button>
+                <button type="button" disabled={busy} onClick={()=>returnCard(item)} className="rounded-lg border border-emerald-800 px-3 py-2 text-sm text-emerald-900">Mark returned</button>
+              </div>
             </article>)}
           </div>
         </section>

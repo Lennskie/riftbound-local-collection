@@ -7,7 +7,7 @@ import Database from 'better-sqlite3';
 import {openDb} from './db.js';
 import {
   createDeckBuilderDeck,getDeckBuilderDeck,listDeckBuilderCollection,listDeckBuilderDecks,
-  restoreDeckBuilderDeck,returnDeckBuilderCard,takeDeckBuilderCard
+  moveDeckBuilderCard,restoreDeckBuilderDeck,returnDeckBuilderCard,takeDeckBuilderCard
 } from './deck-builder.js';
 import {setInventoryQuantity} from './inventory.js';
 
@@ -223,6 +223,71 @@ test('deck builder sideboard holds at most 10 main-deck-type cards in legend dom
     returnDeckBuilderCard(db,deck,cards[0].item_id);
     takeDeckBuilderCard(db,deck,{...source('unit-printing'),quantity:1});
     assert.equal(getDeckBuilderDeck(db,deck).cards.filter(card=>card.deck_zone==='sideboard').length,10);
+  }finally{
+    db.close();fs.rmSync(directory,{recursive:true,force:true});
+  }
+});
+
+test('deck builder moves reserved cards between main deck and sideboard with validation',()=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'deck-builder-move-test-'));
+  const db=openDb(path.join(directory,'test.db'));
+  try{
+    const insertDefinition=db.prepare('INSERT INTO card_definitions(definition_key,card_name,type_line,domains) VALUES(?,?,?,?)');
+    insertDefinition.run('test legend','Test Legend','Legend',JSON.stringify(['Order','Mind']));
+    insertDefinition.run('test unit','Test Unit','Unit',JSON.stringify(['Order']));
+    insertDefinition.run('off domain unit','Off Domain Unit','Unit',JSON.stringify(['Fury']));
+    insertDefinition.run('test battlefield','Test Battlefield','Battlefield',JSON.stringify(['Colorless']));
+    insertDefinition.run('order rune','Order Rune','Rune',JSON.stringify(['Order']));
+    const insertPrinting=db.prepare('INSERT INTO card_printings(printing_id,definition_key,card_name,set_code,collector_num,synced_at) VALUES(?,?,?,?,?,?)');
+    insertPrinting.run('legend-printing','test legend','Test Legend','TST',1,'test');
+    insertPrinting.run('unit-printing','test unit','Test Unit','TST',2,'test');
+    insertPrinting.run('off-printing','off domain unit','Off Domain Unit','TST',3,'test');
+    insertPrinting.run('battlefield-printing','test battlefield','Test Battlefield','TST',4,'test');
+    insertPrinting.run('rune-printing','order rune','Order Rune','TST',5,'test');
+    db.prepare('INSERT INTO containers(container_id,name,type) VALUES(?,?,?)').run('box-a','Box A','bulk');
+    const insertInventory=db.prepare('INSERT INTO inventory(container_id,printing_id,finish,zone,current_quantity) VALUES(?,?,?,?,?)');
+    insertInventory.run('box-a','unit-printing','normal','main',15);
+    insertInventory.run('box-a','off-printing','normal','main',1);
+    insertInventory.run('box-a','battlefield-printing','normal','main',1);
+    insertInventory.run('box-a','rune-printing','normal','main',1);
+
+    const deck=createDeckBuilderDeck(db,{name:'Move deck',legend_key:'test legend'});
+    const take=(printing_id,deck_zone='main',quantity=1)=>takeDeckBuilderCard(db,deck,
+      {container_id:'box-a',printing_id,finish:'normal',zone:'main',deck_zone,quantity});
+    const zoneOf=itemId=>getDeckBuilderDeck(db,deck).cards.find(card=>card.item_id===itemId)?.deck_zone;
+
+    // Sideboard -> main and back.
+    take('unit-printing','sideboard');
+    const unit=getDeckBuilderDeck(db,deck).cards[0];
+    moveDeckBuilderCard(db,deck,unit.item_id,'main');
+    assert.equal(zoneOf(unit.item_id),'main');
+    moveDeckBuilderCard(db,deck,unit.item_id,'sideboard');
+    assert.equal(zoneOf(unit.item_id),'sideboard');
+    // Moving to the zone it is already in is a no-op.
+    moveDeckBuilderCard(db,deck,unit.item_id,'sideboard');
+    assert.equal(zoneOf(unit.item_id),'sideboard');
+
+    // Battlefields and runes cannot move into the sideboard.
+    take('battlefield-printing');
+    take('rune-printing');
+    for(const card of getDeckBuilderDeck(db,deck).cards.filter(card=>card.deck_zone==='main')){
+      assert.throws(()=>moveDeckBuilderCard(db,deck,card.item_id,'sideboard'),/cannot go in the sideboard/);
+    }
+
+    // Fill the sideboard to 10, then one more move in is rejected.
+    take('unit-printing','sideboard',9);
+    take('unit-printing');
+    const extra=getDeckBuilderDeck(db,deck).cards
+      .find(card=>card.deck_zone==='main'&&card.card_name==='Test Unit');
+    assert.throws(()=>moveDeckBuilderCard(db,deck,extra.item_id,'sideboard'),/at most 10 sideboard cards/);
+    // Moving one out frees the slot for the extra card.
+    moveDeckBuilderCard(db,deck,unit.item_id,'main');
+    moveDeckBuilderCard(db,deck,extra.item_id,'sideboard');
+    assert.equal(getDeckBuilderDeck(db,deck).cards.filter(card=>card.deck_zone==='sideboard').length,10);
+
+    // Unknown card / invalid zone are rejected.
+    assert.throws(()=>moveDeckBuilderCard(db,deck,'missing','main'),/not found/);
+    assert.throws(()=>moveDeckBuilderCard(db,deck,unit.item_id,'bench'),/valid deck zone/);
   }finally{
     db.close();fs.rmSync(directory,{recursive:true,force:true});
   }
