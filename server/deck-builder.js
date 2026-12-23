@@ -36,10 +36,11 @@ export function listDeckBuilderDecks(db){
     ORDER BY bd.updated_at DESC,bd.created_at DESC`).all();
   const cards=db.prepare(`SELECT bc.item_id,bc.deck_id,bc.container_id,c.name container_name,
       bc.printing_id,bc.finish,bc.zone,bc.returned,bc.taken_at,
-      bc.import_id,p.card_name,p.definition_key,p.set_code,p.set_label,p.collector_num,p.image_url,p.alternate_art
+      bc.import_id,p.card_name,p.definition_key,p.set_code,p.set_label,p.collector_num,p.image_url,p.alternate_art,d.type_line
     FROM deck_builder_cards bc
     LEFT JOIN containers c ON c.container_id=bc.container_id
     JOIN card_printings p ON p.printing_id=bc.printing_id
+    JOIN card_definitions d ON d.definition_key=p.definition_key
     JOIN deck_builder_decks bd ON bd.deck_id=bc.deck_id
     WHERE bd.status='active' AND bc.returned=0
     ORDER BY bc.taken_at,bc.item_id`).all();
@@ -102,7 +103,14 @@ export function takeDeckBuilderCard(db,deckId,{container_id,printing_id,finish='
     }
     const legendDomains=parseDomains(deck.legend_domains);
     const cardDomains=parseDomains(source.domains);
-    if(!legendDomains.length||cardDomains.length&&!cardDomains.every(domain=>legendDomains.includes(domain))){
+    const isBattlefield=String(source.type_line||'').toLowerCase().includes('battlefield');
+    if(isBattlefield){
+      const battlefields=db.prepare(`SELECT COUNT(*) quantity FROM deck_builder_cards bc
+        JOIN card_printings p ON p.printing_id=bc.printing_id
+        JOIN card_definitions d ON d.definition_key=p.definition_key
+        WHERE bc.deck_id=? AND bc.returned=0 AND LOWER(d.type_line) LIKE '%battlefield%'`).get(deckId).quantity;
+      if(battlefields+count>3)throw new Error('A deck can have at most 3 battlefields');
+    }else if(!legendDomains.length||cardDomains.length&&!cardDomains.every(domain=>legendDomains.includes(domain))){
       throw new Error('This card is not allowed in the selected legend’s domains');
     }
     const reserved=db.prepare(`SELECT COUNT(*) quantity FROM deck_builder_cards bc

@@ -80,9 +80,12 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
   },[currentDeck?.deck_id,currentDeck?.name]);
   const legend=legends.find(card=>card.definition_key===currentDeck?.legend_key)||null;
   const allowedDomains=currentDeck?.legend_domains||[];
+  const isBattlefield=card=>String(card.type_line||'').toLowerCase().includes('battlefield');
   const isAllowed=card=>{
+    if(!currentDeck)return false;
+    if(isBattlefield(card))return true;
     const domains=Array.isArray(card.domains)?card.domains:[];
-    return Boolean(currentDeck&&allowedDomains.length&&(!domains.length||domains.every(domain=>allowedDomains.includes(domain))));
+    return Boolean(allowedDomains.length&&(!domains.length||domains.every(domain=>allowedDomains.includes(domain))));
   };
   const isReservable=card=>!String(card.type_line||'').toLowerCase().includes('legend');
   const available=card=>Math.max(0,Number(card.current_quantity)-Number(card.reserved_quantity||0));
@@ -134,9 +137,12 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
     finally{setBusy(false)}
   };
 
+  const battlefieldCount=activeCards.filter(isBattlefield).length;
   const reserveCard=async(card,count=1,importId=null)=>{
     if(!currentDeck)return;
-    const reserved=Math.min(available(card),Math.max(1,Math.floor(Number(count)||1)));
+    if(isBattlefield(card)&&battlefieldCount>=3){setError('A deck can have at most 3 battlefields. Mark one returned before taking another.');return;}
+    const reserved=Math.min(available(card),Math.max(1,Math.floor(Number(count)||1)),
+      isBattlefield(card)?3-battlefieldCount:Number.MAX_SAFE_INTEGER);
     if(!reserved)return;
     await runAction(async()=>{
       await api(`/api/deck-builder/decks/${encodeURIComponent(currentDeck.deck_id)}/cards`,{
@@ -365,7 +371,7 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
         <section className={`glass space-y-3 rounded-xl p-4 lg:sticky lg:top-24 lg:flex lg:h-[calc(100dvh-7rem)] lg:flex-col ${mobileTab==='deck'?'':'hidden lg:flex'}`}>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div><h2 className="font-semibold">Reserved cards</h2><p className="mt-1 text-sm text-slate-500">When changing this deck, mark removed cards returned before taking replacements.</p></div>
-            <span className="text-sm text-slate-500">{activeCards.length} cards reserved</span>
+            <span className="text-sm text-slate-500">{activeCards.length} cards reserved · Battlefields {battlefieldCount}/3</span>
           </div>
           <div ref={reservedCardsRef} className="h-[calc(100dvh-23rem)] min-h-64 space-y-2 overflow-y-auto lg:h-auto lg:min-h-0 lg:flex-1">
             {!activeCards.length?<p className="text-sm text-slate-500">No cards reserved in this deck yet.</p>:activeCards.map(item=><article key={item.item_id} className="flex items-center gap-3 border border-slate-700 p-2">
