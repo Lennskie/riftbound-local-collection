@@ -151,3 +151,34 @@ test('database migration releases legend copies reserved by the previous Deck Bu
     migrated.close();fs.rmSync(directory,{recursive:true,force:true});
   }
 });
+
+test('deck builder allows at most 3 colorless battlefields regardless of legend domains',()=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'deck-builder-battlefield-test-'));
+  const db=openDb(path.join(directory,'test.db'));
+  try{
+    const insertDefinition=db.prepare('INSERT INTO card_definitions(definition_key,card_name,type_line,domains) VALUES(?,?,?,?)');
+    insertDefinition.run('test legend','Test Legend','Legend',JSON.stringify(['Order','Mind']));
+    insertDefinition.run('test battlefield','Test Battlefield','Battlefield',JSON.stringify(['Colorless']));
+    const insertPrinting=db.prepare('INSERT INTO card_printings(printing_id,definition_key,card_name,set_code,collector_num,synced_at) VALUES(?,?,?,?,?,?)');
+    insertPrinting.run('legend-printing','test legend','Test Legend','TST',1,'test');
+    insertPrinting.run('battlefield-printing','test battlefield','Test Battlefield','TST',2,'test');
+    db.prepare('INSERT INTO containers(container_id,name,type) VALUES(?,?,?)').run('box-a','Box A','bulk');
+    const insertInventory=db.prepare('INSERT INTO inventory(container_id,printing_id,finish,zone,current_quantity) VALUES(?,?,?,?,?)');
+    insertInventory.run('box-a','legend-printing','normal','main',1);
+    insertInventory.run('box-a','battlefield-printing','normal','main',5);
+
+    const deck=createDeckBuilderDeck(db,{name:'Battlefield deck',legend_key:'test legend'});
+    const source={container_id:'box-a',printing_id:'battlefield-printing',finish:'normal',zone:'main'};
+    assert.throws(()=>takeDeckBuilderCard(db,deck,{...source,quantity:4}),/at most 3 battlefields/);
+    takeDeckBuilderCard(db,deck,{...source,quantity:3});
+    assert.throws(()=>takeDeckBuilderCard(db,deck,{...source,quantity:1}),/at most 3 battlefields/);
+    const cards=getDeckBuilderDeck(db,deck).cards;
+    assert.equal(cards.length,3);
+    assert.ok(cards.every(card=>card.type_line==='Battlefield'));
+    returnDeckBuilderCard(db,deck,cards[0].item_id);
+    takeDeckBuilderCard(db,deck,{...source,quantity:1});
+    assert.equal(getDeckBuilderDeck(db,deck).cards.length,3);
+  }finally{
+    db.close();fs.rmSync(directory,{recursive:true,force:true});
+  }
+});
