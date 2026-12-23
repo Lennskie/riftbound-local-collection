@@ -147,6 +147,46 @@ export function returnDeckBuilderCard(db,deckId,itemId){
   db.prepare("UPDATE deck_builder_decks SET updated_at=datetime('now') WHERE deck_id=?").run(deckId);
 }
 
+export function moveDeckBuilderCard(db,deckId,itemId,deckZone){
+  if(!['main','sideboard'].includes(deckZone))throw new Error('A valid deck zone is required');
+  const move=db.transaction(()=>{
+    const card=db.prepare(`SELECT bc.deck_zone,d.domains,d.type_line,ld.domains legend_domains
+      FROM deck_builder_cards bc
+      JOIN deck_builder_decks bd ON bd.deck_id=bc.deck_id AND bd.status='active'
+      JOIN card_printings p ON p.printing_id=bc.printing_id
+      JOIN card_definitions d ON d.definition_key=p.definition_key
+      JOIN card_definitions ld ON ld.definition_key=bd.legend_key
+      WHERE bc.item_id=? AND bc.deck_id=? AND bc.returned=0`).get(itemId,deckId);
+    if(!card)throw new Error('Active deck card not found');
+    if(card.deck_zone===deckZone)return;
+    const typeLine=String(card.type_line||'').toLowerCase();
+    if(deckZone==='sideboard'){
+      if(typeLine.includes('battlefield')||typeLine.includes('rune')||typeLine.includes('legend')){
+        throw new Error('Battlefields, runes and legends cannot go in the sideboard');
+      }
+      const legendDomains=parseDomains(card.legend_domains);
+      const cardDomains=parseDomains(card.domains);
+      if(!legendDomains.length||cardDomains.length&&!cardDomains.every(domain=>legendDomains.includes(domain))){
+        throw new Error('This card is not allowed in the selected legend\u2019s domains');
+      }
+      const sideboard=db.prepare(`SELECT COUNT(*) quantity FROM deck_builder_cards
+        WHERE deck_id=? AND returned=0 AND deck_zone='sideboard'`).get(deckId).quantity;
+      if(sideboard+1>10)throw new Error('A deck can have at most 10 sideboard cards');
+    }else if(typeLine.includes('battlefield')){
+      const battlefields=db.prepare(`SELECT COUNT(*) quantity FROM deck_builder_cards bc
+        JOIN card_printings p ON p.printing_id=bc.printing_id
+        JOIN card_definitions d ON d.definition_key=p.definition_key
+        WHERE bc.deck_id=? AND bc.returned=0 AND bc.deck_zone='main'
+          AND LOWER(d.type_line) LIKE '%battlefield%'`).get(deckId).quantity;
+      if(battlefields+1>3)throw new Error('A deck can have at most 3 battlefields');
+    }
+    db.prepare('UPDATE deck_builder_cards SET deck_zone=? WHERE item_id=? AND deck_id=? AND returned=0')
+      .run(deckZone,itemId,deckId);
+    db.prepare("UPDATE deck_builder_decks SET updated_at=datetime('now') WHERE deck_id=?").run(deckId);
+  });
+  move();
+}
+
 export function restoreDeckBuilderDeck(db,deckId){
   const restore=db.transaction(()=>{
     const result=db.prepare(`UPDATE deck_builder_decks SET status='restored',updated_at=datetime('now')
