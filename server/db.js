@@ -26,7 +26,7 @@ export function openDb(filename){
     CREATE TABLE IF NOT EXISTS containers (
       container_id TEXT PRIMARY KEY, name TEXT NOT NULL,
       type TEXT NOT NULL CHECK(type IN ('premade','custom','bulk')), description TEXT,
-      deck_locked_at TEXT,
+      deck_locked_at TEXT, parent_container_id TEXT REFERENCES containers(container_id) ON DELETE SET NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE TABLE IF NOT EXISTS inventory (
@@ -89,6 +89,10 @@ export function openDb(filename){
   if(!containerColumns.some(column=>column.name==='deck_locked_at')){
     db.exec('ALTER TABLE containers ADD COLUMN deck_locked_at TEXT');
   }
+  if(!containerColumns.some(column=>column.name==='parent_container_id')){
+    db.exec('ALTER TABLE containers ADD COLUMN parent_container_id TEXT REFERENCES containers(container_id) ON DELETE SET NULL');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_containers_parent ON containers(parent_container_id)');
   const printingColumns=db.prepare('PRAGMA table_info(card_printings)').all();
   if(!printingColumns.some(column=>column.name==='is_foil')){
     db.exec('ALTER TABLE card_printings ADD COLUMN is_foil INTEGER NOT NULL DEFAULT 0');

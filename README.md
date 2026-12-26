@@ -10,6 +10,7 @@ A self-hosted React/Vite PWA with an Express + SQLite backend for tracking physi
 - Rifthunt bulk catalog adapter with support for provider field-name variants.
 - Card definition/printing separation and normal/foil inventory.
 - Container CRUD, inventory updates, atomic transfers, premade blueprints, shortfall calculation.
+- Nested containers (boxes within boxes): move a deck or box inside another container or back to the top level from the Containers page; a container cannot be moved into itself or its own nested containers, and card counts show own cards plus cards in nested boxes separately.
 - Catalog status, background boot sync, manual sync, and location-aware card search.
 - Cards-page camera scanning with automatic on-device OCR, fuzzy matching, printing-art verification, and local catalogue caching.
 - QR scanner UI with a secure-context warning for plain HTTP.
