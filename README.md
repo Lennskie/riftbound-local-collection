@@ -12,7 +12,7 @@ A self-hosted React/Vite PWA with an Express + SQLite backend for tracking physi
 - Container CRUD, inventory updates, atomic transfers, premade blueprints, shortfall calculation.
 - Nested containers (boxes within boxes): move a deck or box inside another container or back to the top level from the Containers page; a container cannot be moved into itself or its own nested containers, and card counts show own cards plus cards in nested boxes separately.
 - Catalog status, background boot sync, manual sync, and location-aware card search.
-- Cards-page camera scanning with automatic on-device OCR, fuzzy matching, printing-art verification, and local catalogue caching.
+- Cards-page camera scanning with automatic on-device OCR, fuzzy matching, printing-art verification, and local catalogue caching. Scan results default to the normal printing; promo, alternate art, signature, and other special printings are offered after it.
 - QR scanner UI with a secure-context warning for plain HTTP.
 - PWA manifest with an installable icon and documentation in `docs/`.
 
