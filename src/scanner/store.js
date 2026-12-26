@@ -57,12 +57,34 @@ function validateIndex(payload){
   return {version:payload.version,definitions:payload.definitions,printings:payload.printings};
 }
 
+const PROMO_SETS=new Set(['OPP','PR','JDG','RFTB','SGN']);
+
+// Special printings are less common than the normal one, so a scan should
+// land on the normal printing first and only offer specials after it.
+// Catalogue order is kept within each rank (Array.prototype.sort is stable).
+function printingRank(printing){
+  const variant=String(printing.variant_label||'');
+  const rarity=String(printing.rarity||'');
+  if(Number(printing.signature)||/signature|metal|top\s*8|champion|ultimate|special art/i.test(variant)) return 4;
+  if(Number(printing.alternate_art)||Number(printing.overnumbered)||/alternate art|overnumbered/i.test(variant)) return 3;
+  if(/promo|showcase/i.test(rarity)||/promo/i.test(variant)||PROMO_SETS.has(String(printing.set_code||'').toUpperCase())) return 2;
+  if(variant) return 1;
+  return 0;
+}
+
+export function sortPrintingsForScanner(printings){
+  return [...printings].sort((a,b)=>printingRank(a)-printingRank(b));
+}
+
 function buildLookups(index,source){
   const printingsByDefinition=new Map();
   for(const printing of index.printings){
     const printings=printingsByDefinition.get(printing.definition_key)||[];
     printings.push(printing);
     printingsByDefinition.set(printing.definition_key,printings);
+  }
+  for(const [key,printings] of printingsByDefinition){
+    printingsByDefinition.set(key,sortPrintingsForScanner(printings));
   }
   const normalizedDefinitions=index.definitions.map(definition=>({
     ...definition,
