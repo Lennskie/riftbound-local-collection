@@ -10,6 +10,7 @@ A self-hosted React/Vite PWA with an Express + SQLite backend for tracking physi
 - Rifthunt bulk catalog adapter with support for provider field-name variants.
 - Card definition/printing separation and normal/foil inventory.
 - Container CRUD, inventory updates, atomic transfers, premade blueprints, shortfall calculation.
+- Deck builder with a deck board (Legend / Champion / Main / Sideboard / Battlefields / Runes zones, counts and move buttons on PC and mobile), an explicitly chosen champion that counts toward the 40-card main deck and 3-copy limit, and RiftAtlas import/export where the Champion section is deducted from MainDeck.
 - Nested containers (boxes within boxes): move a deck or box inside another container or back to the top level from the Containers page; a container cannot be moved into itself or its own nested containers, and card counts show own cards plus cards in nested boxes separately.
 - Catalog status, background boot sync, manual sync, and location-aware card search.
 - Cards-page camera scanning with automatic on-device OCR, fuzzy matching, printing-art verification, and local catalogue caching. Scan results default to the normal printing; promo, alternate art, signature, and other special printings are offered after it.

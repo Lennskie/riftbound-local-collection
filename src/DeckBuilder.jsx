@@ -1,7 +1,7 @@
 import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import CardScanner from './scanner/CardScanner.jsx';
 import {NavLink,navigate,ROUTES} from './router.js';
-import {championCandidates,formatRiftatlasDeck} from './deck-export.js';
+import {formatRiftatlasDeck} from './deck-export.js';
 
 async function api(path,options={}){
   const response=await fetch(path,{...options,cache:'no-store',headers:{'Content-Type':'application/json',...(options.headers||{})}});
@@ -38,7 +38,6 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
   const [mobileTab,setMobileTab]=useState('add');
   const [importOpen,setImportOpen]=useState(false);
   const [exportOpen,setExportOpen]=useState(false);
-  const [exportChampion,setExportChampion]=useState('');
   const [exportText,setExportText]=useState(null);
   const [takeTarget,setTakeTarget]=useState('main');
   const [pendingScan,setPendingScan]=useState(null);
@@ -81,7 +80,7 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
   const availableLegends=legends.filter(card=>!activeLegendKeys.has(card.definition_key));
   const currentDeck=deckDetails||decks.find(deck=>deck.deck_id===deckId)||null;
   useEffect(()=>{
-    if(currentDeck){setNameDraft(currentDeck.name);setExportChampion('');setExportText(null)}
+    if(currentDeck){setNameDraft(currentDeck.name);setExportText(null)}
   },[currentDeck?.deck_id,currentDeck?.name]);
   const legend=legends.find(card=>card.definition_key===currentDeck?.legend_key)||null;
   const allowedDomains=currentDeck?.legend_domains||[];
@@ -173,15 +172,15 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
     });
   };
 
-  const moveCard=async item=>{
-    const target=item.deck_zone==='sideboard'?'main':'sideboard';
+  const moveCard=async(item,targetZone)=>{
+    const target=targetZone||(item.deck_zone==='sideboard'?'main':'sideboard');
     if(target==='sideboard'&&(isBattlefield(item)||isRune(item))){setError('Battlefields and runes cannot go in the sideboard.');return;}
     if(target==='sideboard'&&sideboardCount>=10){setError('A deck can have at most 10 sideboard cards. Move one to the main deck or mark one returned first.');return;}
     await runAction(async()=>{
       await api(`/api/deck-builder/decks/${encodeURIComponent(currentDeck.deck_id)}/cards/${encodeURIComponent(item.item_id)}/move`,{
         method:'POST',body:JSON.stringify({deck_zone:target})
       });
-      setNotice(`Moved ${item.card_name} to the ${target==='sideboard'?'sideboard':'main deck'}.`);
+      setNotice(target==='champion'?`${item.card_name} is now the chosen champion.`:`Moved ${item.card_name} to the ${target==='sideboard'?'sideboard':'main deck'}.`);
     });
   };
 
@@ -207,11 +206,15 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
     }catch(importError){setPreviewError(importError.message)}
   };
 
-  const exportCandidates=currentDeck?championCandidates(currentDeck):[];
-  const selectedChampion=exportCandidates.includes(exportChampion)?exportChampion:(exportCandidates[0]||'');
+  const chosenChampion=activeCards.find(card=>card.item_id===currentDeck?.chosen_champion_item_id)||null;
+  const character=String(currentDeck?.legend_name||'').split(',')[0].trim().toLowerCase();
+  const isChampionEligible=card=>card.deck_zone==='main'&&
+    String(card.type_line||'').toLowerCase()==='unit'&&
+    String(card.card_name).replace(/\s*\([^()]*\)\s*$/,'').split(',')[0].trim().toLowerCase()===character;
   const generateExport=()=>{
     if(!currentDeck)return;
-    setExportText(formatRiftatlasDeck(currentDeck,selectedChampion));
+    if(!chosenChampion){setError('Choose a chosen champion in the deck board before exporting.');return}
+    setExportText(formatRiftatlasDeck(currentDeck));
   };
   const copyExport=async()=>{
     if(exportText==null)return;
@@ -231,7 +234,7 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
       (!String(card.type_line||'').toLowerCase().includes('rune')||
         Number(row.alternate_art)===Number(card.alternate_art))&&isAllowed(row)&&available(row)>0);
     const source=sources.find(row=>sourceKey(row)===sourceSelection[importId])||sources[0];
-    if(source&&remaining>0)await reserveCard(source,Math.min(remaining,available(source),Number(quantity[importId])||1),importId,card.zone==='sideboard'?'sideboard':'main');
+    if(source&&remaining>0)await reserveCard(source,card.deck_zone==='champion'?1:Math.min(remaining,available(source),Number(quantity[importId])||1),importId,card.deck_zone||card.zone);
   };
 
   const scannedSources=pendingScan?collection.filter(card=>
@@ -330,6 +333,47 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
           <button type="button" onClick={()=>setPendingScan(null)} className="ml-2 rounded-lg border border-slate-700 px-4 py-2">Cancel</button>
         </section>}
 
+
+        {(()=>{const zoneCards={
+          champion:chosenChampion?[chosenChampion]:[],
+          main:activeCards.filter(c=>c.deck_zone==='main'&&c.item_id!==currentDeck.chosen_champion_item_id&&!isBattlefield(c)&&!isRune(c)),
+          sideboard:activeCards.filter(c=>c.deck_zone==='sideboard'),
+          battlefields:activeCards.filter(isBattlefield),
+          runes:activeCards.filter(isRune)};
+          const mainTotal=zoneCards.champion.length+zoneCards.main.length;
+          const copyCounts={};for(const c of activeCards){const n=String(c.card_name).replace(/\s*\([^()]*\)\s*$/,'');copyCounts[n]=(copyCounts[n]||0)+1}
+          const overCopies=Object.entries(copyCounts).filter(([n,q])=>q>3&&!/rune|battlefield/i.test(n));
+          const zone=(title,count,limit,cards,actions)=>(
+            <section key={title} className="glass min-w-0 space-y-2 rounded-xl p-3">
+              <div className="flex items-center justify-between"><h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">{title}</h3><span className="text-xs text-slate-500">{count}{limit?`/${limit}`:''}</span></div>
+              {!cards.length?<p className="text-sm text-slate-500">Empty</p>:cards.map(item=>(
+                <article key={item.item_id||item.card_name} className="flex items-center gap-2 border border-slate-700 p-1.5">
+                  {item.image_url&&<img src={item.image_url} alt="" className="h-10 w-7 shrink-0 object-cover"/>}
+                  <span className="min-w-0 flex-1 truncate text-sm font-medium">{item.card_name}</span>
+                  <span className="flex shrink-0 flex-wrap justify-end gap-1">{actions(item)}</span>
+                </article>))}
+            </section>);
+          const btn=(label,onClick)=><button key={label} type="button" disabled={busy} onClick={onClick} className="rounded-md border border-indigo-800 px-2 py-1 text-xs text-indigo-900">{label}</button>;
+          return <section className="space-y-3" aria-label="Deck board">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-semibold">Deck board</h2>
+              <span className="text-sm text-slate-500">Main {mainTotal}/40 (incl. champion) · Sideboard {zoneCards.sideboard.length}/10 · Battlefields {zoneCards.battlefields.length}/3</span>
+            </div>
+            {!chosenChampion&&<p role="alert" className="rounded-lg border border-amber-800 bg-amber-50 p-3 text-sm font-semibold text-amber-900">No chosen champion yet. Use “Make champion” on a main-deck unit of {currentDeck.legend_name.split(',')[0]}.</p>}
+            {mainTotal!==40&&<p className="text-sm font-semibold text-amber-900">Main deck is {mainTotal}/40 including the chosen champion.</p>}
+            {overCopies.map(([n,q])=><p key={n} role="alert" className="text-sm font-semibold text-red-900">{n}: {q} copies exceeds the 3-copy limit (champion and sideboard included).</p>)}
+            <div className="grid items-start gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              {zone('Legend',1,1,[{card_name:currentDeck.legend_name,image_url:currentDeck.legend_image_url}],()=>null)}
+              {zone('Champion',zoneCards.champion.length,1,zoneCards.champion,item=>btn('Move to main',()=>moveCard(item,'main')))}
+              {zone('Main deck',zoneCards.main.length,39,zoneCards.main,item=><>
+                {isChampionEligible(item)&&btn('Make champion',()=>moveCard(item,'champion'))}
+                {btn('Sideboard',()=>moveCard(item,'sideboard'))}
+              </>)}
+              {zone('Sideboard',zoneCards.sideboard.length,10,zoneCards.sideboard,item=>btn('Move to main',()=>moveCard(item,'main')))}
+              {zone('Battlefields',zoneCards.battlefields.length,3,zoneCards.battlefields,item=>btn('Return',()=>returnCard(item)))}
+              {zone('Runes',zoneCards.runes.length||12,12,zoneCards.runes.length?zoneCards.runes:allowedDomains.map(d=>({card_name:`${Math.floor(12/Math.max(1,allowedDomains.length))}× ${d} Rune (default)`})),item=>item.item_id?btn('Return',()=>returnCard(item)):null)}
+            </div>
+          </section>})()}
         <div className="flex gap-2 lg:hidden" role="tablist" aria-label="Deck editor">
           {[['add','Add cards'],['deck',`Deck (${activeCards.length})`],['import','Import/Export']].map(([tab,label])=><button key={tab} type="button" role="tab" aria-selected={mobileTab===tab} onClick={()=>setMobileTab(tab)} className={`flex-1 rounded-lg px-3 py-2 text-sm ${mobileTab===tab?'bg-indigo-500 text-white':'border border-slate-700'}`}>{label}</button>)}
         </div>
@@ -337,11 +381,7 @@ export default function DeckBuilder({mode='deckBuilder',deckId=null}){
         <div className="min-w-0 space-y-5">
         <section className={`glass space-y-4 rounded-xl p-4 ${mobileTab==='import'?'':'hidden lg:block'}`}>
           <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">Export to Riftatlas</h2><p className="mt-1 text-sm text-slate-500">Generate a Riftatlas list for this deck. Runes default to 6/6 across the legend&apos;s domains unless runes are reserved.</p></div><button type="button" onClick={()=>setExportOpen(open=>!open)} className="rounded-lg border border-slate-700 px-3 py-2 text-sm">{exportOpen?'Hide':'Show'}</button></div>{exportOpen&&<>
-          {exportCandidates.length>1&&<label className="block text-sm text-slate-600">Champion
-            <select value={selectedChampion} onChange={event=>{setExportChampion(event.target.value);setExportText(null)}} className="mt-1 w-full rounded-lg border border-slate-700 bg-white px-3 py-2">
-              {exportCandidates.map(name=><option key={name} value={name}>{name}</option>)}
-            </select>
-          </label>}
+          <p className="text-sm text-slate-600">Chosen champion: {chosenChampion?<strong>{chosenChampion.card_name}</strong>:<span className="font-semibold text-amber-900">none chosen — pick one in the deck board above</span>}</p>
           <div className="flex flex-wrap gap-2">
             <button type="button" disabled={busy} onClick={generateExport} className="rounded-lg bg-indigo-500 px-4 py-2 disabled:opacity-50">Generate Riftatlas list</button>
             <button type="button" disabled={exportText==null} onClick={copyExport} className="rounded-lg border border-slate-700 px-4 py-2 disabled:opacity-50">Copy to clipboard</button>

@@ -29,7 +29,7 @@ export function parseRiftatlas(text){
     if(!card){errors.push(`Line ${index+1}: expected "quantity card name".`);continue}
     const quantity=Number(card[1]);
     if(!Number.isSafeInteger(quantity)||quantity<1){errors.push(`Line ${index+1}: quantity must be a positive integer.`);continue}
-    entries.push({section,card_name:card[2],quantity,zone:section==='Sideboard'?'sideboard':'main'});
+    entries.push({section,card_name:card[2],quantity,zone:section==='Sideboard'?'sideboard':'main',deck_zone:section==='Sideboard'?'sideboard':section==='Champion'?'champion':'main'});
   }
   return {entries,errors};
 }
@@ -49,10 +49,10 @@ export function resolveRiftatlas(db,text){
     const alternateArt=/alternate\s*art/i.test(variant_label||'')?1:0;
     const card=lookup.get(alternateArt,alternateArt,definition_key);
     if(!card?.printing_id){missing.push({section:entry.section,card_name:entry.card_name,quantity:entry.quantity});continue}
-    const key=`${card.definition_key}\0${card.alternate_art}\0${entry.zone}`;
+    const key=`${card.definition_key}\0${card.alternate_art}\0${entry.zone}\0${entry.deck_zone}`;
     const existing=grouped.get(key);
     if(existing)existing.quantity+=entry.quantity;
-    else grouped.set(key,{...card,quantity:entry.quantity,zone:entry.zone,sections:[entry.section]});
+    else grouped.set(key,{...card,quantity:entry.quantity,zone:entry.zone,deck_zone:entry.deck_zone,sections:[entry.section]});
   }
   return {cards:[...grouped.values()],missing,errors:parsed.errors};
 }
@@ -72,18 +72,26 @@ export function importRiftatlasDeck(db,containerId,text){
     const reasons=[...preview.errors,...preview.missing.map(card=>`Card not found: ${card.quantity} ${card.card_name} (${card.section}).`),...preview.deck_rules.violations];
     throw new Error(reasons.join(' '));
   }
-  const changes=preview.cards.map(card=>({printing_id:card.printing_id,finish:'normal',zone:card.zone,quantity:card.quantity,mode:'add'}));
+  const changeMap=new Map();
+  for(const card of preview.cards){
+    const key=`${card.printing_id}\0${card.zone}`;
+    const change=changeMap.get(key)||{printing_id:card.printing_id,finish:'normal',zone:card.zone,quantity:0,mode:'add'};
+    change.quantity+=card.quantity;changeMap.set(key,change);
+  }
+  const changes=[...changeMap.values()];
   const save=db.transaction(()=>{
     db.prepare('DELETE FROM inventory WHERE container_id=?').run(containerId);
     assertDeckUpdate(db,containerId,changes);
     const insertCard=db.prepare(`INSERT INTO inventory(container_id,printing_id,finish,zone,current_quantity)
       VALUES(?,?,?, ?,?)`);
-    for(const card of preview.cards)insertCard.run(containerId,card.printing_id,'normal',card.zone,card.quantity);
+    for(const card of changes)insertCard.run(containerId,card.printing_id,'normal',card.zone,card.quantity);
     db.prepare('DELETE FROM premade_blueprints WHERE container_id=?').run(containerId);
     const insertRequirement=db.prepare('INSERT INTO premade_blueprints(container_id,definition_key,required_quantity) VALUES(?,?,?)');
+    const requirements=new Map();
     for(const card of preview.cards){
-      if(card.zone==='main')insertRequirement.run(containerId,card.definition_key,card.quantity);
+      if(card.zone==='main')requirements.set(card.definition_key,(requirements.get(card.definition_key)||0)+card.quantity);
     }
+    for(const [definitionKey,quantity] of requirements)insertRequirement.run(containerId,definitionKey,quantity);
     db.prepare('UPDATE containers SET deck_locked_at=? WHERE container_id=?').run(new Date().toISOString(),containerId);
   });
   save();

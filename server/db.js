@@ -108,6 +108,27 @@ export function openDb(filename){
   if(deckBuilderCardColumns.length&&!deckBuilderCardColumns.some(column=>column.name==='deck_zone')){
     db.exec("ALTER TABLE deck_builder_cards ADD COLUMN deck_zone TEXT NOT NULL DEFAULT 'main' CHECK(deck_zone IN ('main','sideboard'))");
   }
+  const deckColumns=db.prepare('PRAGMA table_info(deck_builder_decks)').all();
+  if(deckColumns.length&&!deckColumns.some(column=>column.name==='chosen_champion_item_id')){
+    db.exec('ALTER TABLE deck_builder_decks ADD COLUMN chosen_champion_item_id TEXT');
+  }
+  // Default existing decks to the first (alphabetical) legend-character
+  // unit in the main deck, matching the old export picker default.
+  const decksWithoutChampion=db.prepare(`SELECT bd.deck_id,d.card_name legend_name
+    FROM deck_builder_decks bd JOIN card_definitions d ON d.definition_key=bd.legend_key
+    WHERE bd.status='active' AND bd.chosen_champion_item_id IS NULL`).all();
+  const mainUnits=db.prepare(`SELECT bc.item_id,p.card_name FROM deck_builder_cards bc
+    JOIN card_printings p ON p.printing_id=bc.printing_id
+    JOIN card_definitions d ON d.definition_key=p.definition_key
+    WHERE bc.deck_id=? AND bc.returned=0 AND bc.deck_zone='main'
+      AND LOWER(COALESCE(d.type_line,''))='unit' ORDER BY p.card_name,bc.taken_at`);
+  const setChampion=db.prepare('UPDATE deck_builder_decks SET chosen_champion_item_id=? WHERE deck_id=?');
+  for(const deck of decksWithoutChampion){
+    const character=String(deck.legend_name||'').split(',')[0].trim().toLowerCase();
+    const candidate=mainUnits.all(deck.deck_id)
+      .find(card=>String(card.card_name).replace(/\s*\([^()]*\)\s*$/,'').split(',')[0].trim().toLowerCase()===character);
+    if(candidate)setChampion.run(candidate.item_id,deck.deck_id);
+  }
   db.exec(`UPDATE deck_builder_cards SET returned=1
     WHERE returned=0 AND printing_id IN (
       SELECT p.printing_id FROM card_printings p
