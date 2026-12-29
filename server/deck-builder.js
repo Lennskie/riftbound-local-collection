@@ -26,7 +26,7 @@ export function listDeckBuilderCollection(db){
 }
 
 export function listDeckBuilderDecks(db){
-  const decks=db.prepare(`SELECT bd.deck_id,bd.name,bd.legend_key,bd.status,bd.created_at,bd.updated_at,
+  const decks=db.prepare(`SELECT bd.deck_id,bd.name,bd.legend_key,bd.chosen_champion_item_id,bd.status,bd.created_at,bd.updated_at,
       d.card_name legend_name,d.domains legend_domains,p.image_url legend_image_url
     FROM deck_builder_decks bd
     JOIN card_definitions d ON d.definition_key=bd.legend_key
@@ -85,12 +85,12 @@ export function renameDeckBuilderDeck(db,deckId,name){
 export function takeDeckBuilderCard(db,deckId,{container_id,printing_id,finish='normal',zone='main',deck_zone='main',quantity=1,import_id=null}){
   const count=Number(quantity);
   if(!container_id||!printing_id||!['normal','foil'].includes(finish)||
-    !['main','sideboard'].includes(zone)||!['main','sideboard'].includes(deck_zone)||
+    !['main','sideboard'].includes(zone)||!['main','sideboard','champion'].includes(deck_zone)||
     !Number.isSafeInteger(count)||count<=0){
     throw new Error('A source, printing, valid finish and zone, and positive integer quantity are required');
   }
   const take=db.transaction(()=>{
-    const deck=db.prepare(`SELECT bd.deck_id,d.domains legend_domains
+    const deck=db.prepare(`SELECT bd.deck_id,bd.chosen_champion_item_id,d.card_name legend_name,d.domains legend_domains
       FROM deck_builder_decks bd JOIN card_definitions d ON d.definition_key=bd.legend_key
       WHERE bd.deck_id=? AND bd.status='active'`).get(deckId);
     if(!deck)throw new Error('Active deck not found');
@@ -125,6 +125,15 @@ export function takeDeckBuilderCard(db,deckId,{container_id,printing_id,finish='
     }else if(!legendDomains.length||cardDomains.length&&!cardDomains.every(domain=>legendDomains.includes(domain))){
       throw new Error('This card is not allowed in the selected legend’s domains');
     }
+    if(deck_zone==='champion'){
+      if(count!==1)throw new Error('Choose exactly one chosen champion');
+      if(deck.chosen_champion_item_id)throw new Error('This deck already has a chosen champion; move it back to the main deck first');
+      const character=String(deck.legend_name||'').split(',')[0].trim().toLowerCase();
+      const cardName=db.prepare('SELECT card_name FROM card_printings WHERE printing_id=?').get(printing_id)?.card_name||'';
+      if(typeLine!=='unit'||cardName.replace(/\s*\([^()]*\)\s*$/,'').split(',')[0].trim().toLowerCase()!==character){
+        throw new Error('The chosen champion must be a unit of the legend\u2019s character');
+      }
+    }
     const reserved=db.prepare(`SELECT COUNT(*) quantity FROM deck_builder_cards bc
       JOIN deck_builder_decks bd ON bd.deck_id=bc.deck_id
       WHERE bd.status='active' AND bc.returned=0 AND bc.container_id=?
@@ -132,13 +141,20 @@ export function takeDeckBuilderCard(db,deckId,{container_id,printing_id,finish='
     if(source.current_quantity-reserved<count)throw new Error('Not enough unreserved copies remain in this source');
     const insert=db.prepare(`INSERT INTO deck_builder_cards
       (item_id,deck_id,container_id,printing_id,finish,zone,import_id,deck_zone) VALUES(?,?,?,?,?,?,?,?)`);
-    for(let i=0;i<count;i++)insert.run(randomUUID(),deckId,container_id,printing_id,finish,zone,import_id,deck_zone);
+    let championItemId=null;
+    for(let i=0;i<count;i++){
+      const itemId=randomUUID();
+      if(deck_zone==='champion')championItemId=itemId;
+      insert.run(itemId,deckId,container_id,printing_id,finish,zone,import_id,deck_zone==='champion'?'main':deck_zone);
+    }
+    if(championItemId)db.prepare('UPDATE deck_builder_decks SET chosen_champion_item_id=? WHERE deck_id=?').run(championItemId,deckId);
     db.prepare("UPDATE deck_builder_decks SET updated_at=datetime('now') WHERE deck_id=?").run(deckId);
   });
   take();
 }
 
 export function returnDeckBuilderCard(db,deckId,itemId){
+  db.prepare('UPDATE deck_builder_decks SET chosen_champion_item_id=NULL WHERE deck_id=? AND chosen_champion_item_id=?').run(deckId,itemId);
   const result=db.prepare(`UPDATE deck_builder_cards SET returned=1
     WHERE item_id=? AND deck_id=? AND returned=0
       AND EXISTS(SELECT 1 FROM deck_builder_decks WHERE deck_id=? AND status='active')`)
@@ -148,9 +164,9 @@ export function returnDeckBuilderCard(db,deckId,itemId){
 }
 
 export function moveDeckBuilderCard(db,deckId,itemId,deckZone){
-  if(!['main','sideboard'].includes(deckZone))throw new Error('A valid deck zone is required');
+  if(!['main','sideboard','champion'].includes(deckZone))throw new Error('A valid deck zone is required');
   const move=db.transaction(()=>{
-    const card=db.prepare(`SELECT bc.deck_zone,d.domains,d.type_line,ld.domains legend_domains
+    const card=db.prepare(`SELECT bc.deck_zone,bd.chosen_champion_item_id,p.card_name,ld.card_name legend_name,d.domains,d.type_line,ld.domains legend_domains
       FROM deck_builder_cards bc
       JOIN deck_builder_decks bd ON bd.deck_id=bc.deck_id AND bd.status='active'
       JOIN card_printings p ON p.printing_id=bc.printing_id
@@ -158,8 +174,24 @@ export function moveDeckBuilderCard(db,deckId,itemId,deckZone){
       JOIN card_definitions ld ON ld.definition_key=bd.legend_key
       WHERE bc.item_id=? AND bc.deck_id=? AND bc.returned=0`).get(itemId,deckId);
     if(!card)throw new Error('Active deck card not found');
-    if(card.deck_zone===deckZone)return;
     const typeLine=String(card.type_line||'').toLowerCase();
+    if(deckZone==='champion'){
+      const character=String(card.legend_name||'').split(',')[0].trim().toLowerCase();
+      if(card.deck_zone!=='main'||typeLine!=='unit'||
+        String(card.card_name).replace(/\s*\([^()]*\)\s*$/,'').split(',')[0].trim().toLowerCase()!==character){
+        throw new Error('The chosen champion must be a main-deck unit of the legend\u2019s character');
+      }
+      db.prepare('UPDATE deck_builder_decks SET chosen_champion_item_id=?,updated_at=datetime(\'now\') WHERE deck_id=?').run(itemId,deckId);
+      return;
+    }
+    if(card.chosen_champion_item_id===itemId){
+      if(deckZone==='main'){
+        db.prepare('UPDATE deck_builder_decks SET chosen_champion_item_id=NULL,updated_at=datetime(\'now\') WHERE deck_id=?').run(deckId);
+        return;
+      }
+      db.prepare('UPDATE deck_builder_decks SET chosen_champion_item_id=NULL WHERE deck_id=?').run(deckId);
+    }
+    if(card.deck_zone===deckZone)return;
     if(deckZone==='sideboard'){
       if(typeLine.includes('battlefield')||typeLine.includes('rune')||typeLine.includes('legend')){
         throw new Error('Battlefields, runes and legends cannot go in the sideboard');

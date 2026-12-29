@@ -2,7 +2,9 @@
 //   Legend: / Champion: / MainDeck: / Battlefields: / Runes: / Sideboard:
 // with "quantity card name" lines, blank lines between sections, and
 // Sideboard omitted entirely when the deck has no sideboard cards.
-// The champion line is separate from MainDeck copies (not deducted).
+// The chosen champion is one of the main-deck copies: it is listed in
+// Champion and deducted from MainDeck, so totals stay 39 + 1 = 40 and
+// the 3-copy limit includes the champion.
 // Runes default to a 6/6 split across the legend's domains (12 of a
 // single domain) unless the deck has runes reserved.
 
@@ -63,11 +65,16 @@ export function formatRiftatlasDeck(deck,championName=''){
   const battlefields=cards.filter(card=>typeOf(card).includes('battlefield'));
   const runes=cards.filter(card=>typeOf(card).includes('rune'));
   const sideboard=cards.filter(card=>deckZoneOf(card)==='sideboard'&&!typeOf(card).includes('battlefield')&&!typeOf(card).includes('rune'));
-  const champion=championName||championCandidates(deck)[0]||'';
+  const chosen=deck?.chosen_champion_item_id
+    ?main.find(card=>card.item_id===deck.chosen_champion_item_id):null;
+  const champion=championName||(chosen?exportName(chosen):'')||championCandidates(deck)[0]||'';
+  const championIndex=chosen?main.indexOf(chosen)
+    :main.findIndex(card=>exportName(card)===champion);
+  const mainDeck=championIndex>=0?main.filter((_,index)=>index!==championIndex):main;
   const sections=[
     ['Legend',deck?.legend_name?[`1 ${exportName({card_name:deck.legend_name})}`]:[]],
     ['Champion',champion?[`1 ${champion}`]:[]],
-    ['MainDeck',groupCards(main)],
+    ['MainDeck',groupCards(mainDeck)],
     ['Battlefields',groupCards(battlefields)],
     ['Runes',runeLines(deck||{},runes)]
   ];

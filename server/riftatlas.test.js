@@ -95,10 +95,11 @@ test('previews and imports the supplied Riftatlas list as a locked premade deck'
     const preview=previewRiftatlasImport(db,'premade',decklist);
     assert.equal(preview.ready,true,JSON.stringify(preview));
     assert.deepEqual(preview.deck_rules.summary,{main:40,runes:12,legends:1,battlefields:3,sideboard:0});
-    assert.equal(preview.cards.find(card=>card.card_name==='Lux, Crownguard').quantity,2);
+    assert.equal(preview.cards.filter(card=>card.card_name==='Lux, Crownguard').reduce((sum,card)=>sum+card.quantity,0),2);
+    assert.equal(preview.cards.find(card=>card.deck_zone==='champion').card_name,'Lux, Crownguard');
     assert.equal(preview.cards.find(card=>card.card_name.startsWith('Lux, Lady of Luminosity')).quantity,1);
     const imported=importRiftatlasDeck(db,'premade',decklist);
-    assert.equal(imported.imported,21);
+    assert.equal(imported.imported,22);
     assert.ok(imported.deck_locked_at);
     assert.equal(db.prepare('SELECT COUNT(*) count FROM premade_blueprints WHERE container_id=?').get('premade').count,21);
     assert.deepEqual(db.prepare('SELECT printing_id,finish,zone,current_quantity FROM inventory WHERE container_id=?').all('other-deck'),[

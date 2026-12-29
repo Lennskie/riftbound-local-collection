@@ -33,7 +33,7 @@ MainDeck:
 1 An Offer You Can't Refuse
 2 Bedeviling Stranger
 2 Teemo, Scout
-2 Teemo, Strategist
+1 Teemo, Strategist
 
 Battlefields:
 1 Bandle Scouts' Academy
@@ -80,6 +80,15 @@ test('printing variants export as the base card name',()=>{
   ]};
   const text=formatRiftatlasDeck(deck);
   assert.match(text,/Champion:\n1 Lux, Crownguard\n/);
-  assert.match(text,/MainDeck:\n2 Lux, Crownguard\n/);
+  assert.match(text,/MainDeck:\n1 Lux, Crownguard\n/);
   assert.match(text,/Runes:\n6 Mind Rune\n6 Order Rune\n/);
+});
+
+test('three champion copies export as Champion 1 + MainDeck 2, not 4 total',()=>{
+  const deck={legend_name:'Teemo, Swift Scout',legend_domains:['Mind','Chaos'],
+    chosen_champion_item_id:'champ',
+    cards:[{...card('Teemo, Scout'),item_id:'champ'},card('Teemo, Scout'),card('Teemo, Scout')]};
+  const text=formatRiftatlasDeck(deck);
+  assert.match(text,/Champion:\n1 Teemo, Scout\n/);
+  assert.match(text,/MainDeck:\n2 Teemo, Scout\n/);
 });

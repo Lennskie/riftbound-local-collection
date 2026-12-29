@@ -292,3 +292,39 @@ test('deck builder moves reserved cards between main deck and sideboard with val
     db.close();fs.rmSync(directory,{recursive:true,force:true});
   }
 });
+
+test('chosen champion is stored, validated, and cleared on move to sideboard',()=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'deck-builder-champion-test-'));
+  const db=openDb(path.join(directory,'test.db'));
+  try{
+    const insertDefinition=db.prepare('INSERT INTO card_definitions(definition_key,card_name,type_line,domains) VALUES(?,?,?,?)');
+    insertDefinition.run('teemo swift scout','Teemo, Swift Scout','Legend',JSON.stringify(['Mind','Chaos']));
+    insertDefinition.run('teemo scout','Teemo, Scout','Unit',JSON.stringify(['Chaos']));
+    insertDefinition.run('other unit','Other, Unit','Unit',JSON.stringify(['Mind']));
+    const insertPrinting=db.prepare('INSERT INTO card_printings(printing_id,definition_key,card_name,set_code,collector_num,synced_at) VALUES(?,?,?,?,?,?)');
+    insertPrinting.run('scout-printing','teemo scout','Teemo, Scout','TST',1,'test');
+    insertPrinting.run('other-printing','other unit','Other, Unit','TST',2,'test');
+    db.prepare('INSERT INTO containers(container_id,name,type) VALUES(?,?,?)').run('box','Box','bulk');
+    const insertInventory=db.prepare('INSERT INTO inventory(container_id,printing_id,finish,zone,current_quantity) VALUES(?,?,?,?,?)');
+    insertInventory.run('box','scout-printing','normal','main',3);
+    insertInventory.run('box','other-printing','normal','main',1);
+    const deckId=createDeckBuilderDeck(db,{name:'Teemo',legend_key:'teemo swift scout'});
+    assert.throws(()=>takeDeckBuilderCard(db,deckId,{container_id:'box',printing_id:'other-printing',deck_zone:'champion'}),
+      /legend’s character/);
+    takeDeckBuilderCard(db,deckId,{container_id:'box',printing_id:'scout-printing',deck_zone:'champion'});
+    takeDeckBuilderCard(db,deckId,{container_id:'box',printing_id:'scout-printing',quantity:2});
+    let deck=getDeckBuilderDeck(db,deckId);
+    assert.ok(deck.chosen_champion_item_id);
+    assert.equal(deck.cards.length,3);
+    assert.throws(()=>takeDeckBuilderCard(db,deckId,{container_id:'box',printing_id:'scout-printing',deck_zone:'champion'}),
+      /already has a chosen champion/);
+    moveDeckBuilderCard(db,deckId,deck.chosen_champion_item_id,'sideboard');
+    deck=getDeckBuilderDeck(db,deckId);
+    assert.equal(deck.chosen_champion_item_id,null);
+    const mainScout=deck.cards.find(card=>card.deck_zone==='main');
+    moveDeckBuilderCard(db,deckId,mainScout.item_id,'champion');
+    assert.equal(getDeckBuilderDeck(db,deckId).chosen_champion_item_id,mainScout.item_id);
+  }finally{
+    db.close();fs.rmSync(directory,{recursive:true,force:true});
+  }
+});
